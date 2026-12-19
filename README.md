@@ -134,20 +134,20 @@ python3 benchmarks/run_compose_benchmarks.py
 
 The default matrix compares one and two worker processes, capacity one and two per worker, ten and twenty-five tasks per trial, and two trials per configuration. CI prints each observed trial and the median summary. The exact environment, compiler/build configuration, methodology, and actual measurements for the reviewed commit are recorded in [the progress log](docs/PROGRESS.md). Values are not portable guarantees. A single-host Compose test measures local process and container behavior; it does not establish multi-machine horizontal scaling.
 
-Verified baseline from [GitHub Actions run 41](https://github.com/ayushrr-69/ExecFabric/actions/runs/50502474150), benchmark source commit `b6da88bbe26384664fb126808d23573b43241ee6` (two trials per row):
+Verified baseline from [GitHub Actions run 43](https://github.com/ayushrr-69/ExecFabric/actions/runs/50503523224), commit `3923dc29ed3ebd9d05f6f7ea68147c3fe3cb2556` (two trials per row):
 
 | Workers | Capacity each | Tasks | Submit tasks/s | Complete tasks/s | p50 ms | p95 ms |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 1 | 10 | 9.354 | 4.665 | 1181.411 | 1193.163 |
-| 1 | 1 | 25 | 9.146 | 4.637 | 2787.439 | 2832.150 |
-| 1 | 2 | 10 | 9.340 | 4.677 | 1178.155 | 1189.235 |
-| 1 | 2 | 25 | 9.101 | 4.624 | 2809.342 | 2852.319 |
-| 2 | 1 | 10 | 9.321 | 4.674 | 1179.050 | 1193.339 |
-| 2 | 1 | 25 | 9.023 | 4.592 | 2814.461 | 2886.563 |
-| 2 | 2 | 10 | 9.278 | 4.668 | 1183.073 | 1200.467 |
-| 2 | 2 | 25 | 9.093 | 4.620 | 2778.498 | 2854.793 |
+| 1 | 1 | 10 | 7.316 | 3.697 | 1495.400 | 1502.796 |
+| 1 | 1 | 25 | 7.405 | 3.705 | 3513.316 | 3541.513 |
+| 1 | 2 | 10 | 7.403 | 3.733 | 1474.823 | 1489.345 |
+| 1 | 2 | 25 | 7.322 | 3.688 | 3527.912 | 3579.119 |
+| 2 | 1 | 10 | 7.273 | 3.635 | 1518.673 | 1533.233 |
+| 2 | 1 | 25 | 7.288 | 3.676 | 3549.706 | 3586.529 |
+| 2 | 2 | 10 | 7.239 | 3.611 | 1512.901 | 1547.769 |
+| 2 | 2 | 25 | 7.187 | 3.630 | 3598.849 | 3646.745 |
 
-This run used a GitHub-hosted Ubuntu 22.04.5 x86_64 runner with two vCPUs (Intel Xeon Platinum 8573C); the Release build used Ubuntu 22.04, GCC 11.4.0, and CMake 3.22.1. The handler was `echo` with a controlled 150 ms delay. The harness launches a CLI process for each submit and status query, and includes that overhead in its measurements. The results show little separation among worker configurations, so they do not support a worker-scaling performance claim. They are single-host container measurements, not multi-machine results.
+This run used a GitHub-hosted Ubuntu 22.04.5 x86_64 runner with two vCPUs (AMD EPYC 7763); the Release build used Ubuntu 22.04, GCC 11.4.0, and CMake 3.22.1. The handler was `echo` with a controlled 150 ms delay. The harness launches a CLI process for each submit and status query, and includes that overhead in its measurements. The results show little separation among worker configurations, so they do not support a worker-scaling performance claim. They are single-host container measurements, not multi-machine results.
 
 ## Correctness guarantees and limitations
 

@@ -178,27 +178,28 @@ The original milestone review approved commit `f87df84690a224668a132b406016d4cf7
 - `git diff --check` passed for the current changes. Python syntax checking could not run locally because the `python.exe`/`python3.exe` entries resolve to unavailable Windows Store aliases.
 - GitHub Actions run 39 (`fb330ecbb02509e7254fd541b60018796782a16e`) did not create jobs because the first GitHub API upload was truncated. The files were re-uploaded as complete UTF-8 blobs before build verification.
 - GitHub Actions run 40 caught one intermittent ThreadSanitizer process-integration failure: four short tasks were not a deterministic way to require both workers to execute. The test now submits two four-second tasks to capacity-one workers and waits for each worker's flushed accepted-task event before checking distinct ownership. No assertions were removed or relaxed.
-- GitHub Actions run 41 for benchmark-source commit `b6da88bbe26384664fb126808d23573b43241ee6` passed regular CTest 26/26 in 22.87 seconds and ThreadSanitizer CTest 26/26 in 66.82 seconds, with no sanitizer diagnostics. The Docker Compose smoke test passed: task 1 completed on worker-a, task 2 on worker-b; both results remained successful after coordinator restart; after worker-a was killed while running task 3, worker-b completed attempt 2. Docker image builds, runtime health checks, and the benchmark matrix all completed successfully.
+- GitHub Actions run 41 for benchmark-source commit `b6da88bbe26384664fb126808d23573b43241ee6` passed regular CTest 26/26 in 22.87 seconds and ThreadSanitizer CTest 26/26 in 66.82 seconds, with no sanitizer diagnostics. Its Docker Compose smoke test and benchmark matrix also passed. Worker ownership order differed across runs, so the smoke verifies actual ownership instead of assuming which worker gets a specific task.
 - GitHub Actions run 42 for documentation commit `9ccd36a0774ecd0ad965bb8f463c351877dacf89` passed regular and ThreadSanitizer CTest 26/26 each, with no sanitizer diagnostics, but Compose smoke stopped at a result assertion that incorrectly assumed which worker received each task. The scheduler correctly used the opposite valid mapping. The test now checks that both workers own a result and that each result matches the worker and payload actually associated with that task. The benchmark step was skipped after this smoke-test failure; no run-42 Docker or benchmark pass is claimed.
 
 #### Observed benchmark results
 
-The run used GitHub-hosted Ubuntu 22.04.5, Linux `6.8.0-1077-azure`, x86_64, two vCPUs reported as Intel Xeon Platinum 8573C; benchmark containers used Ubuntu 22.04, GCC 11.4.0, CMake 3.22.1, and Release configuration. The Python driver was 3.10.12. Each row is the median of two trials using the registered `echo` handler (150 ms controlled delay); submission throughput covers serial CLI submit calls, completion throughput spans first submission until all results were observed, and per-task latency includes submit, status polling, and CLI startup. Percentiles are the median of the two per-trial percentiles.
+The run used GitHub-hosted Ubuntu 22.04.5, Linux `6.8.0-1077-azure`, x86_64, two vCPUs reported as AMD EPYC 7763 64-Core Processor; benchmark containers used Ubuntu 22.04, GCC 11.4.0, CMake 3.22.1, and Release configuration. The Python driver was 3.10.12. Each row is from run 43 (commit `3923dc29ed3ebd9d05f6f7ea68147c3fe3cb2556`) and is the median of two trials using the registered `echo` handler (150 ms controlled delay); submission throughput covers serial CLI submit calls, completion throughput spans first submission until all results were observed, and per-task latency includes submit, status polling, and CLI startup. Percentiles are the median of the two per-trial percentiles.
 
 | Workers | Capacity per worker | Tasks per trial | Submission tasks/s | Completion tasks/s | p50 latency (ms) | p95 latency (ms) |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 1 | 10 | 9.354 | 4.665 | 1181.411 | 1193.163 |
-| 1 | 1 | 25 | 9.146 | 4.637 | 2787.439 | 2832.150 |
-| 1 | 2 | 10 | 9.340 | 4.677 | 1178.155 | 1189.235 |
-| 1 | 2 | 25 | 9.101 | 4.624 | 2809.342 | 2852.319 |
-| 2 | 1 | 10 | 9.321 | 4.674 | 1179.050 | 1193.339 |
-| 2 | 1 | 25 | 9.023 | 4.592 | 2814.461 | 2886.563 |
-| 2 | 2 | 10 | 9.278 | 4.668 | 1183.073 | 1200.467 |
-| 2 | 2 | 25 | 9.093 | 4.620 | 2778.498 | 2854.793 |
+| 1 | 1 | 10 | 7.316 | 3.697 | 1495.400 | 1502.796 |
+| 1 | 1 | 25 | 7.405 | 3.705 | 3513.316 | 3541.513 |
+| 1 | 2 | 10 | 7.403 | 3.733 | 1474.823 | 1489.345 |
+| 1 | 2 | 25 | 7.322 | 3.688 | 3527.912 | 3579.119 |
+| 2 | 1 | 10 | 7.273 | 3.635 | 1518.673 | 1533.233 |
+| 2 | 1 | 25 | 7.288 | 3.676 | 3549.706 | 3586.529 |
+| 2 | 2 | 10 | 7.239 | 3.611 | 1512.901 | 1547.769 |
+| 2 | 2 | 25 | 7.187 | 3.630 | 3598.849 | 3646.745 |
 
 The measurements separate little across worker configurations. The harness starts a CLI process for each submit and each status query, so client and polling overhead materially limits what this run can say about worker scaling. These are observed single-host container results, not multi-machine scaling evidence or a performance-improvement claim. Reproduce using `python3 benchmarks/run_compose_benchmarks.py --task-counts 10,25 --workers 1,2 --capacities 1,2 --trials 2`.
 
-- Run 41 details: https://github.com/ayushrr-69/ExecFabric/actions/runs/50502474150
+- Run 43 details: https://github.com/ayushrr-69/ExecFabric/actions/runs/50503523224
+- GitHub Actions run 43 verified commit `3923dc29ed3ebd9d05f6f7ea68147c3fe3cb2556`: regular CTest 26/26 in 22.82 seconds and ThreadSanitizer CTest 26/26 in 63.19 seconds, with no sanitizer diagnostics. Compose smoke passed with one successful task on each worker, preserved both results after coordinator restart, then recovered a killed worker's assignment as attempt 2 on the surviving worker. The benchmark matrix passed across all eight configurations.
 
 ### Limitations
 
