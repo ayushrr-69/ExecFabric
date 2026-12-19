@@ -4,14 +4,14 @@ This file records observed results and their source commits. A passing test suit
 
 ## Latest hosted verification
 
-GitHub Actions [run 46](https://github.com/ayushrr-69/ExecFabric/actions/runs/50529287744) verified commit [`1029f678b1f688f10c4d61310921cfc9389e7893`](https://github.com/ayushrr-69/ExecFabric/commit/1029f678b1f688f10c4d61310921cfc9389e7893):
+GitHub Actions [run 49](https://github.com/ayushrr-69/ExecFabric/actions/runs/50536401638) verified cleanup commit [`2a6fffb754d47409a89280d74743d0477e502b11`](https://github.com/ayushrr-69/ExecFabric/commit/2a6fffb754d47409a89280d74743d0477e502b11):
 
 - Regular Ubuntu build and CTest: **30/30 passed**.
 - ThreadSanitizer build and CTest: **30/30 passed**, no sanitizer diagnostics.
 - Docker Compose crash/restart recovery smoke test: passed.
 - Persistent gRPC benchmark smoke and CLI benchmark matrix: passed.
 
-This verification predates the repository-hygiene-only changes in this branch. The exact cleanup commit must be checked separately before its results are recorded.
+The preceding portfolio source verification is [run 46](https://github.com/ayushrr-69/ExecFabric/actions/runs/50529287744) for commit [`1029f678b1f688f10c4d61310921cfc9389e7893`](https://github.com/ayushrr-69/ExecFabric/commit/1029f678b1f688f10c4d61310921cfc9389e7893), with the same 30/30 regular and TSan results and Docker smoke/benchmark checks. Run 49 is the exact cleanup commit verification.
 
 ## Local cleanup verification
 
@@ -21,6 +21,8 @@ On the cleanup working tree derived from commit `4a064be7fe41d79995f498faf202fb8
 - The regular Ubuntu test image built and CTest passed **30/30** (23.68 seconds total, including 22.47 seconds for process integration).
 - `python tests/docker_compose_smoke.py`: passed. Both workers executed tasks; committed results survived coordinator restart; killing the assigned worker led to lease expiry and successful attempt-2 completion by the other worker. Final metrics showed three successful tasks, one retry, and one lease expiration. The script used a unique Compose project and cleaned up its own volume.
 - Local TSan was not rerun. The previously recorded WSL2 runtime mapping failure is why hosted Ubuntu remains the TSan verification environment.
+
+GitHub Actions run 49 reports regular CTest **30/30** (23.14 seconds total) and hosted ThreadSanitizer CTest **30/30** (62.18 seconds total), with no TSan diagnostics. The multi-process Compose smoke and benchmark matrix both passed. This run tested commit `2a6fffb754d47409a89280d74743d0477e502b11` exactly; the subsequent verification-record-only commit does not change application code or test inputs.
 
 ## Reliability experiments
 
