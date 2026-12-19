@@ -4,6 +4,14 @@
 
 The CLI submits and inspects tasks over gRPC. One coordinator owns scheduling, worker sessions, expiry, metrics, and task state in one local SQLite database. Independent worker processes pull attempts, execute registered handlers in fixed-size C++20 pools, and report outcomes. Protobuf types stay at the RPC boundary. The task model and local executor remain independent of transport and storage.
 
+## Local executor implementation
+
+Task is a value containing ID, priority, handler type, and payload. HandlerRegistry synchronizes registration and lookup, returning a callable copy so its mutex is released before user code runs. TaskQueue owns the priority heap, sequence counter, mutex, and condition variable. Its comparator chooses higher priorities first and lower insertion sequence first for ties. Closing wakes waiters, rejects later pushes, and allows accepted entries to drain.
+
+ThreadPool owns a fixed vector of std::thread objects and closes and joins them on shutdown and destruction. Its callback executes after the queue releases its lock. LocalExecutor adapts queued tasks to registered handlers and sends a TaskOutcome to an optional completion callback. Handler and callback exceptions are contained at the worker boundary.
+
+The executor supports concurrent submission and shutdown through the queue lock. Shutdown is idempotent when called sequentially. Call it from an external control thread, not from a worker callback, and do not call shutdown concurrently from multiple threads because joining the same thread objects is not a concurrent operation. Completion callbacks should be short and thread-safe. Tasks are dequeued by priority and FIFO ties, while completion order depends on handler duration and worker availability.
+
 SQLite is the distributed ready queue and source of truth. The local executor uses an in-memory heap. The coordinator orders eligible tasks by descending priority and ascending enqueue sequence via a matching database index. A retry receives a new sequence and goes to the tail of its priority class. Workers pull when capacity is available. This policy favors simplicity and can starve low-priority tasks during sustained high-priority traffic.
 
 ## Task state

@@ -22,3 +22,16 @@ Milestone 1 will introduce the first executable and tests. Its implementation re
 - [Contributor and agent workflow](AGENTS.md)
 
 The foundation is ready for review. Milestone 1 starts after explicit approval.
+
+## Local execution engine
+
+The Milestone 1 demo runs registered handlers through a fixed-size priority worker pool:
+
+```sh
+cmake -S . -B build
+cmake --build build
+ctest --test-dir build --output-on-failure
+./build/local_execution_demo
+```
+
+GoogleTest is fetched by CMake when it is not installed as a package. For supported Clang or GCC Linux builds, configure with `-DEXECFABRIC_ENABLE_TSAN=ON` to enable ThreadSanitizer.

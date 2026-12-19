@@ -8,6 +8,12 @@ Learn thread ownership, shared state, critical sections, RAII locks, condition-v
 
 Start with `std::mutex`, `std::condition_variable`, standard thread primitives, and `std::priority_queue`. Explain why the wait predicate includes shutdown, why a handler runs outside the mutex, and why FIFO dequeue order can differ from completion order. Compare the heap's logarithmic insertion and removal with constant-time inspection of the next task.
 
+TaskQueue assigns a monotonically increasing sequence number while holding its mutex. Its condition-variable predicate checks closure and queue availability, which prevents lost wakeups. Closing wakes all threads. Each worker takes one queued task under the lock and calls the executor after unlocking. LocalExecutor catches handler errors and turns them into outcomes; the pool also guards its callback boundary so an unexpected exception cannot end a worker thread.
+
+The registry returns a copy of the handler while holding its own mutex, then the handler runs after lookup returns. This separates registration synchronization from potentially long-running user work. Shutdown closes the queue and joins the fixed worker set, draining tasks accepted before closure.
+
+Run tests with `ctest --test-dir build-m1 --output-on-failure`. On supported Clang or GCC Linux builds, configure with `-DEXECFABRIC_ENABLE_TSAN=ON` to instrument the library and tests with ThreadSanitizer.
+
 ## Milestone 2 · Process boundaries
 
 An RPC transfers serialized data across a process or network boundary. Learn Protobuf messages, unary gRPC, request deadlines, and how a worker maps remote attempts to local pool slots. Follow a task from CLI submission through coordinator assignment to worker execution.
