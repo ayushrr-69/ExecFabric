@@ -33,3 +33,8 @@
 - Call shutdown sequentially from an external control thread. Concurrent shutdown calls are unsupported because they would join the same thread objects.
 - FIFO applies to dequeue order among equal priorities. Parallel tasks can complete in another order. Completion callbacks run on worker threads and must be thread-safe.
 - Review the milestone. Distributed execution remains pending approval.
+
+## Targeted Milestone 1 review corrections
+
+- Commit `c509625d3f20c68d658395d0e62ad7ddc9658fef` added registry lifetime enforcement, serialized concurrent external shutdown, worker self-shutdown rejection, callback failure counting, deterministic concurrency tests, and 15-second CTest timeouts. It also removed stale foundation wording from the README and linked this progress log.
+- The first CI attempt for that patch exposed a test compile error in both jobs: `tests/local_executor_test.cpp:22:52: error: use of deleted function ‘execfabric::LocalExecutor::LocalExecutor(std::size_t, execfabric::HandlerRegistry&&, execfabric::LocalExecutor::Completion)’`. The negative runtime construction assertion attempted to compile a deliberately deleted overload. Replace it with a compile-time `std::is_constructible_v` assertion and rerun both jobs.

@@ -10,16 +10,18 @@
 #include <set>
 #include <stdexcept>
 #include <thread>
+#include <type_traits>
 #include <vector>
 
 namespace execfabric {
 using namespace std::chrono_literals;
 
 TEST(LocalExecutorTest, RejectsZeroWorkersAndTemporaryRegistry) {
+    static_assert(!std::is_constructible_v<LocalExecutor, std::size_t, HandlerRegistry&&,
+                                           LocalExecutor::Completion>);
     HandlerRegistry handlers;
     EXPECT_THROW(LocalExecutor(0, handlers), std::invalid_argument);
     EXPECT_THROW(ThreadPool(0, [](Task) {}), std::invalid_argument);
-    EXPECT_THROW(LocalExecutor(1, HandlerRegistry{}), std::invalid_argument);
 }
 
 TEST(LocalExecutorTest, ConcurrentProducersDeliverOneCompletionPerAcceptedTask) {
