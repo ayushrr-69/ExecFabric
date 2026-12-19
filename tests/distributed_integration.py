@@ -213,7 +213,7 @@ try:
     coordinator.wait(timeout=5)
     coordinator = start_coordinator()
     for task_id in task_ids + priority_ids + [report_outage_task, shutdown_task, int(failed_task)]:
-        assert "state=SUCCEEDED" in run_cli("status", task_id), task_id
+        assert "state=SUCCEEDED" in task_status(task_id), task_id
     assert "state=FAILED" in run_cli("status", str(failed_task))
     final_metrics = metrics()
     assert_capacity_bounds(final_metrics)
