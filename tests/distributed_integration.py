@@ -1,4 +1,5 @@
 import subprocess
+import socket
 import sys
 import tempfile
 import time
@@ -15,9 +16,21 @@ def run_cli(*arguments):
     return subprocess.check_output([cli_exe, address, *arguments], text=True).strip()
 
 
+def wait_for_coordinator(timeout=5):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection(("127.0.0.1", 50127), timeout=0.2):
+                return
+        except OSError:
+            time.sleep(0.05)
+    raise AssertionError("coordinator did not start listening before deadline")
+
+
 try:
     coordinator = subprocess.Popen([coordinator_exe, address, database_path, "600"], stdout=subprocess.DEVNULL)
     processes.append(coordinator)
+    wait_for_coordinator()
     time.sleep(0.5)
     workers = [
         subprocess.Popen([worker_exe, address, "worker-a", "1"], stdout=subprocess.DEVNULL),
@@ -63,6 +76,7 @@ try:
     time.sleep(2.0)  # slow_echo has finished; the worker cannot report its result.
     coordinator = subprocess.Popen([coordinator_exe, address, database_path, "600"], stdout=subprocess.DEVNULL)
     processes.append(coordinator)
+    wait_for_coordinator()
     recovery_deadline = time.monotonic() + 10
     while time.monotonic() < recovery_deadline:
         outage_status = run_cli("status", report_outage_task)
@@ -110,7 +124,7 @@ try:
     coordinator.wait(timeout=5)
     coordinator = subprocess.Popen([coordinator_exe, address, database_path, "600"], stdout=subprocess.DEVNULL)
     processes.append(coordinator)
-    time.sleep(0.5)
+    wait_for_coordinator()
     for task_id in task_ids + [report_outage_task, shutdown_task]:
         assert "state=SUCCEEDED" in run_cli("status", task_id), task_id
 finally:
