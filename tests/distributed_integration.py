@@ -124,7 +124,17 @@ try:
             assignment_order.append(int(fields["task_id"]))
     assert assignment_order[:3] == [int(high_priority_first), int(high_priority_second), int(low_priority)], assignment_order
 
-    task_ids = [run_cli("submit", "echo", "1", f"payload-{index}") for index in range(4)]
+    # Hold each capacity-one worker on one long task so the two-worker assertion
+    # checks concurrent ownership rather than which process wins a short-task race.
+    task_ids = [run_cli("submit", "slow_echo", "1", f"payload-{index}") for index in range(2)]
+    accepted = {}
+    for task_id in task_ids:
+        assigned = wait_for_state(task_id, "ASSIGNED", 10)
+        owner = assigned.split("worker=")[1].split()[0]
+        assert owner in worker_logs, (task_id, assigned)
+        wait_for_task_event(worker_logs[owner], "task_accepted", task_id, 1, 10)
+        accepted[task_id] = owner
+    assert set(accepted.values()) == {"worker-a", "worker-b"}, accepted
     completed = {task_id: wait_for_state(task_id, "SUCCEEDED", 20) for task_id in task_ids}
     assert_capacity_bounds(metrics())
     assigned_workers = {status.split("worker=")[1].split()[0] for status in completed.values()}
@@ -225,4 +235,3 @@ finally:
     for handle in log_handles:
         handle.close()
     database_dir.cleanup()
-
