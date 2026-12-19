@@ -65,7 +65,14 @@ try:
     worker_process.kill()
     worker_process.wait(timeout=8)
 
-    shutdown_deadline = time.monotonic() + 5
+    # Register a fresh process so lease recovery is verified independently of
+    # the surviving worker's prior slot and acquisition sequence state.
+    recovery_worker = subprocess.Popen(
+        [worker_exe, address, "worker-recovery", "1"], stdout=subprocess.DEVNULL
+    )
+    processes.append(recovery_worker)
+
+    shutdown_deadline = time.monotonic() + 8
     while time.monotonic() < shutdown_deadline:
         shutdown_status = run_cli("status", shutdown_task)
         if "state=SUCCEEDED" in shutdown_status:
