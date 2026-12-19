@@ -10,7 +10,9 @@ option(EXECFABRIC_BUILD_TESTS "Build GoogleTest concurrency tests" ON)
 
 find_package(Threads REQUIRED)
 find_package(Protobuf REQUIRED)
-find_package(gRPC CONFIG REQUIRED)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(GRPC REQUIRED IMPORTED_TARGET grpc++)
+find_program(GRPC_CPP_PLUGIN_EXECUTABLE grpc_cpp_plugin REQUIRED)
 
 set(PROTO_FILE ${CMAKE_CURRENT_SOURCE_DIR}/proto/execfabric.proto)
 set(PROTO_GEN_DIR ${CMAKE_CURRENT_BINARY_DIR}/generated)
@@ -22,13 +24,13 @@ add_custom_command(
     ARGS --proto_path=${CMAKE_CURRENT_SOURCE_DIR}/proto
          --cpp_out=${PROTO_GEN_DIR}
          --grpc_out=${PROTO_GEN_DIR}
-         --plugin=protoc-gen-grpc=$<TARGET_FILE:gRPC::grpc_cpp_plugin>
+         --plugin=protoc-gen-grpc=${GRPC_CPP_PLUGIN_EXECUTABLE}
          ${PROTO_FILE}
-    DEPENDS ${PROTO_FILE} protobuf::protoc gRPC::grpc_cpp_plugin
+    DEPENDS ${PROTO_FILE} protobuf::protoc
     VERBATIM)
 add_library(execfabric_proto ${PROTO_GEN_DIR}/execfabric.pb.cc ${PROTO_GEN_DIR}/execfabric.grpc.pb.cc)
 target_include_directories(execfabric_proto PUBLIC ${PROTO_GEN_DIR})
-target_link_libraries(execfabric_proto PUBLIC protobuf::libprotobuf gRPC::grpc++)
+target_link_libraries(execfabric_proto PUBLIC protobuf::libprotobuf PkgConfig::GRPC)
 add_library(execfabric
     src/core/handler_registry.cpp
     src/core/task_queue.cpp
