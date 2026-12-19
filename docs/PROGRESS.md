@@ -30,7 +30,7 @@
 ### Known issues and next steps
 
 - Build the project and run CTest using a functioning C++20 Linux or WSL2 toolchain. Verify ThreadSanitizer there.
-- Call shutdown sequentially from an external control thread. Concurrent shutdown calls are unsupported because they would join the same thread objects.
+- Resolved in review corrections: external shutdown calls serialize safely, and worker initiated shutdown is rejected to prevent self-join.
 - FIFO applies to dequeue order among equal priorities. Parallel tasks can complete in another order. Completion callbacks run on worker threads and must be thread-safe.
 - Review the milestone. Distributed execution remains pending approval.
 
@@ -42,3 +42,5 @@
 - GitHub Actions run 4 for commit `c394cea98223d592e7fa59689ca47a9bba0c003a` passed both jobs on Ubuntu 22.04 with GNU 11.4.0. Regular CTest passed 10/10 tests, 0 failed, total 0.14 seconds. ThreadSanitizer CTest passed 10/10 tests, 0 failed, total 0.26 seconds, with no sanitizer diagnostics. This includes tests for concurrent submission racing shutdown, exactly one completion per accepted normal task, observable callback exceptions and worker survival, zero workers, concurrent external shutdown, and rejection of worker initiated shutdown.
 - The first correction commit's CI failed due to the deleted-overload test compilation issue noted above. The subsequent commit fixes it and is the passing verification result.
 - CI run: https://github.com/ayushrr-69/ExecFabric/actions/runs/50462958295
+
+The original milestone review approved commit `f87df84690a224668a132b406016d4cf7a4f03ed`. Later review fixes reject const and non-const temporary registries and include `<stdexcept>` directly in local_executor.cpp.

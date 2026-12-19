@@ -1,6 +1,7 @@
 #include "execfabric/local_executor.hpp"
 
 #include <exception>
+#include <stdexcept>
 #include <utility>
 
 namespace execfabric {

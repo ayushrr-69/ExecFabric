@@ -21,6 +21,8 @@ public:
                   Completion completion = {});
     LocalExecutor(std::size_t thread_count, HandlerRegistry&& handlers,
                   Completion completion = {}) = delete;
+    LocalExecutor(std::size_t thread_count, const HandlerRegistry&& handlers,
+                  Completion completion = {}) = delete;
     bool submit(Task task);
     // Concurrent external callers are serialized. Calling from a handler or
     // completion callback throws std::logic_error to prevent self-join.
