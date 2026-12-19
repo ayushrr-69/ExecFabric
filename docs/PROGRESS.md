@@ -78,12 +78,14 @@ The original milestone review approved commit `f87df84690a224668a132b406016d4cf7
 - CI run: https://github.com/ayushrr-69/ExecFabric/actions/runs/50466470959
 - The suite confirms duplicate report idempotency and exact outcome replay by repeating the identical completion request against the coordinator service. It does not inject packet loss into the real network transport.
 
-## Final acquisition invariant correction in progress
+## Final acquisition invariant correction
 
 - Per-worker-slot monotonically increasing acquisition sequences replace the unbounded request replay map. Each slot retains only its active response and latest acknowledgment tombstone.
 - A repeated acknowledged request returns an empty response and cannot allocate work. Duplicate acknowledgment of the latest sequence succeeds idempotently. Unknown acknowledgment IDs return NOT_FOUND.
 - The worker retries registration a bounded number of times using one process instance ID, and returns a failing exit status if completion delivery is unsuccessful at graceful shutdown.
-- Corrected architecture state transitions and attempt semantics. Final CI pending.
+- Corrected architecture state transitions and attempt semantics. The current in-memory task state uses QUEUED, ASSIGNED, SUCCEEDED, and FAILED. Lease-based reassignment remains future work.
+- GitHub Actions run 15 for commit `bd679d55e30aea96aba34c44c3006247bcfe7171` passed regular CTest 15/15, 0 failed, total 3.82 seconds, and ThreadSanitizer CTest 15/15, 0 failed, total 23.19 seconds. The multiprocess SIGTERM drain test passed in 3.61 seconds regular and 22.77 seconds under TSan.
+- CI run: https://github.com/ayushrr-69/ExecFabric/actions/runs/50467369899
 
 ### Known limitations
 
