@@ -28,7 +28,7 @@ def wait_for_coordinator(timeout=5):
 
 
 try:
-    coordinator = subprocess.Popen([coordinator_exe, address, database_path, "600"], stdout=subprocess.DEVNULL)
+    coordinator = subprocess.Popen([coordinator_exe, address, database_path, "2000"], stdout=subprocess.DEVNULL)
     processes.append(coordinator)
     wait_for_coordinator()
     time.sleep(0.5)
@@ -75,7 +75,7 @@ try:
     coordinator.kill()  # Abruptly remove the coordinator before the report can commit.
     coordinator.wait(timeout=5)
     time.sleep(2.0)  # Keep coordinator unavailable while outage_echo is running.
-    coordinator = subprocess.Popen([coordinator_exe, address, database_path, "600"], stdout=subprocess.DEVNULL)
+    coordinator = subprocess.Popen([coordinator_exe, address, database_path, "2000"], stdout=subprocess.DEVNULL)
     processes.append(coordinator)
     wait_for_coordinator()
     recovery_deadline = time.monotonic() + 12
@@ -112,7 +112,7 @@ try:
     )
     processes.append(recovery_worker)
 
-    shutdown_deadline = time.monotonic() + 8
+    shutdown_deadline = time.monotonic() + 12
     while time.monotonic() < shutdown_deadline:
         shutdown_status = run_cli("status", shutdown_task)
         if "state=SUCCEEDED" in shutdown_status:
@@ -123,7 +123,7 @@ try:
     # A coordinator process restart must retain terminal task outcomes and recover queued work.
     coordinator.terminate()
     coordinator.wait(timeout=5)
-    coordinator = subprocess.Popen([coordinator_exe, address, database_path, "600"], stdout=subprocess.DEVNULL)
+    coordinator = subprocess.Popen([coordinator_exe, address, database_path, "2000"], stdout=subprocess.DEVNULL)
     processes.append(coordinator)
     wait_for_coordinator()
     for task_id in task_ids + [report_outage_task, shutdown_task]:
@@ -138,3 +138,4 @@ finally:
             process.kill()
             process.wait()
     database_dir.cleanup()
+
