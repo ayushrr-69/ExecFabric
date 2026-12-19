@@ -24,6 +24,8 @@ In the distributed implementation, each process has separate memory. The coordin
 
 Trace a task from CLI submission through a coordinator record, capacity checked claim, worker LocalExecutor, and completion RPC. Explain why task state disappears on coordinator exit and why duplicate completion handling does not provide failure recovery.
 
+The reliability patch adds explicit acquisition acknowledgment. The grant remains replayable until the worker accepts it locally and acknowledges the request. Each worker slot keeps one unresolved request ID, bounding replay data without expiring a potentially ambiguous grant. Completion reporting runs separately from acquisition and retries the same protobuf report. Shutdown ends pulls, drains accepted work, and gives each queued report a finite delivery window.
+
 ## Milestone 3 · Durability and failure
 
 Learn transactions, indexes, time-based leases, attempt identity, and the difference between process liveness and handler progress. Trace a committed task through worker failure, lease expiry, retry, and a stale completion from the earlier attempt.

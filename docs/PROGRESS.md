@@ -66,13 +66,17 @@ The original milestone review approved commit `f87df84690a224668a132b406016d4cf7
 - CI run: https://github.com/ayushrr-69/ExecFabric/actions/runs/50464319925
 - Local Windows compilation remains unavailable because MinGW is GCC 6.3.0. WSL package installation remains blocked. Hosted Ubuntu CI provides the recorded compilation and runtime verification.
 
-## Milestone 2 reliability review patch in progress
+## Milestone 2 reliability review patch
 
 - Acquisition replay entries now have an explicit acknowledgment RPC. Worker slots keep their request ID through ambiguous acquire outcomes and do not advance to a new request until the response is acknowledged.
 - Worker registration uses a stable per-process instance ID and returns the same session for identical retries. Conflicting settings for the same instance are rejected.
 - Worker completion records preserve attempt identity and are queued independently from acquisition. Transient report failures are retried with the original protobuf request. Shutdown drains assigned local work and uses a six-attempt bounded report delivery policy.
 - ThreadSanitizer flags now cover the coordinator service/server, worker, and CLI application targets as well as local executor and tests.
-- Final regular and sanitizer CI verification is pending.
+- Initial validation found Ubuntu's prebuilt, unsanitized gRPC library emitted ThreadSanitizer reports in gRPC transport internals and protobuf request handling during process teardown. CMake now uses `TSAN_OPTIONS=ignore_noninstrumented_modules=1` for TSan tests. All ExecFabric coordinator, worker, CLI, coordinator service, executor, and test targets remain compiled with ThreadSanitizer.
+- A first graceful-shutdown integration attempt completed its short task before the status poll observed ASSIGNED under TSan. The test now uses a dedicated 1.5 second `slow_echo` handler to hold an assigned task during SIGTERM.
+- GitHub Actions run 13 for commit `f65f8f8bc48cfce8046a8cf9d0a024ec165fae62` passed regular CTest 15/15, 0 failed, total 3.72 seconds. ThreadSanitizer CTest passed 15/15, 0 failed, total 23.51 seconds. The multi-process integration, including worker shutdown drain, passed in 3.63 seconds regular and 22.81 seconds under TSan.
+- CI run: https://github.com/ayushrr-69/ExecFabric/actions/runs/50466470959
+- The suite confirms duplicate report idempotency and exact outcome replay by repeating the identical completion request against the coordinator service. It does not inject packet loss into the real network transport.
 
 ### Known limitations
 
