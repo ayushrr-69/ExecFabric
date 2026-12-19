@@ -21,9 +21,11 @@
 
 - Exact MinGW cause: the installed compiler identifies as GNU 6.3.0 (2016). An elevated configure, `cmake -S . -B build-m1-elevated -G "MinGW Makefiles" -DEXECFABRIC_BUILD_TESTS=OFF`, detected the compiler and ABI, then failed in CMake's `FindThreads` probe: target `cmTC_88e95` requires CXX20, but GNU 6.3.0 does not support that dialect. This compiler is too old for the project's required C++20. The earlier sandboxed configure also could not launch `mingw32-make` and reported `unknown error`; running outside the sandbox exposed the definitive compiler-version failure.
 - WSL diagnosis: `wsl --status` returned `Wsl/E_ACCESSDENIED` in the sandbox. The same query outside the sandbox succeeded and identified Ubuntu 22.04, so that denial is due to sandbox permissions. Inside WSL, `g++` and `cmake` are absent. Attempting to start WSL as root to install packages returned `Wsl/E_ACCESSDENIED`, so no local toolchain installation was possible.
-- GoogleTest and CTest have not run. CMake cannot configure the C++ project with the installed MinGW compiler, and WSL lacks compiler and CMake packages.
-- ThreadSanitizer has not run locally. No benchmark or performance claim is included.
-- Added `.github/workflows/ci.yml` with separate Ubuntu 22.04 jobs for configure/build/CTest and ThreadSanitizer configure/build/CTest. These results remain pending until GitHub Actions executes the pushed workflow.
+- GitHub Actions run 1 for commit `cdde0e71b84c3e19dea8d863323ceaef239e9fcd` completed successfully on Ubuntu 22.04 with GNU 11.4.0. The regular configure, build, and CTest steps all succeeded. CTest reported 5/5 tests passed, 0 failed, total test time 0.09 seconds.
+- The separate ThreadSanitizer configure, build, and CTest steps also succeeded for that commit. CTest reported 5/5 tests passed, 0 failed, total test time 0.26 seconds. No ThreadSanitizer diagnostics were emitted.
+- WSL was usable for inspection outside the sandbox, which reported Ubuntu 22.04. It has no `g++` or `cmake` installed. Starting WSL as root for package installation remains blocked by `Wsl/E_ACCESSDENIED`; local test runs therefore remain unavailable.
+- No benchmark or performance claim is included.
+- CI run: https://github.com/ayushrr-69/ExecFabric/actions/runs/50462099259
 
 ### Known issues and next steps
 
