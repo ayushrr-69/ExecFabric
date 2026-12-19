@@ -1,0 +1,7 @@
+Priority FIFO tasks: 2 3 1
+Coordinator-recovered task: task=6 state=SUCCEEDED worker=worker-a attempt=2 result=worker-a:report-outage error=
+Worker-crash recovered task: task=7 state=SUCCEEDED worker=worker-recovery attempt=2 result=worker-recovery:shutdown-drain error=
+worker_crash_to_success_seconds=6.056307
+coordinator_crash_to_success_seconds=10.483198
+Attempt-exhausted task: task=8 state=FAILED worker=worker-a attempt=2 result= error=No handler registered for type: missing_handler
+Fault demonstration complete: tasks=8 queued=0 assigned=0 succeeded=7 failed=1 attempts=11 retries=3 completions=9 lease_expirations=1 restart_recoveries=1 workers=2 capacity_slots=2 outstanding=0

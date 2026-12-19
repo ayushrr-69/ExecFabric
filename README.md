@@ -18,22 +18,27 @@ The [Compose smoke test](tests/docker_compose_smoke.py) uses real processes to v
 
 ## Core capabilities
 
-- Thread-safe local priority queue and fixed-size C++20 executor.
-- Unary gRPC submission, worker registration, pull acquisition, heartbeats, and completion reporting.
-- SQLite transactions, leases, bounded attempts, idempotent receipts, and stale-attempt rejection.
-- Structured lifecycle logs, task metrics, private Docker Compose deployment, and regular/TSan CI.
+Thread-safe priority scheduling and fixed-size C++20 execution; unary gRPC submission, worker registration, pull acquisition, heartbeats and completion; SQLite transactions, leases and bounded retries; lifecycle logs, task metrics, private Compose deployment and regular/TSan CI.
 
 ## Measurements
 
-The CLI baseline includes CLI startup for each request. The persistent [gRPC benchmark client](benchmarks/grpc_benchmark.cpp) reuses a channel within each trial and measures controlled-delay and CPU-bound handlers. Raw observations and environment metadata are committed under `benchmarks/results/`; the plotting script regenerates these [throughput](assets/benchmark-throughput.svg), [latency](assets/benchmark-latency.svg), and [relative speedup](assets/benchmark-speedup.svg) charts.
+The persistent [gRPC benchmark client](benchmarks/grpc_benchmark.cpp) reuses one channel per trial and measures controlled-delay and CPU-bound handlers. The [throughput](assets/benchmark-throughput.svg), [latency](assets/benchmark-latency.svg), and [speedup](assets/benchmark-speedup.svg) charts are generated from committed raw data.
 
-Published tables include all tested worker counts, capacities, task counts, workloads, and repeated trials. Single-host measurements do not demonstrate multi-machine scaling. Review [benchmark methodology and results](docs/PROGRESS.md) before interpreting the charts.
+Local Windows 11/WSL2 Docker Desktop results for 1,000 tasks are medians of five trials per configuration. Throughput is tasks/s; status polling and local container overhead contribute to end-to-end latency.
+
+| Handler | Capacity each | 1 worker | 2 workers | 4 workers |
+| --- | ---: | ---: | ---: | ---: |
+| `benchmark_delay` | 1 | 17.58 | 33.91 | 57.92 |
+| `benchmark_delay` | 4 | 60.90 | 60.19 | 60.06 |
+| `cpu_bound` | 1 | 25.78 | 65.09 | 59.65 |
+| `cpu_bound` | 4 | 63.08 | 59.00 | 58.25 |
+
+Across the full matrix, delay-handler p50/p95 ranged 5.85–25.90/9.81–48.41 s; CPU-handler p50/p95 ranged 7.84–8.78/14.34–26.95 s. These local runs show a capacity-one delay improvement with more workers, while capacity-four runs plateau near 60 tasks/s; they do not establish multi-machine scaling. Full methods, environment, p99, all configurations and raw samples are in [benchmark results](docs/BENCHMARKS.md).
 
 ## Docker quick start
 
 ```sh
-docker compose build
-docker compose up --detach
+docker compose build && docker compose up -d
 docker compose ps
 docker compose exec coordinator /app/execfabric_cli coordinator:50051 submit echo 0 hello
 docker compose exec coordinator /app/execfabric_cli coordinator:50051 metrics
@@ -44,10 +49,7 @@ The gRPC endpoint stays on a private internal network. SQLite data remains in th
 
 ## Documentation
 
-- [Requirements](docs/REQUIREMENTS.md) · [architecture and guarantees](docs/ARCHITECTURE.md)
-- [Implementation roadmap](docs/IMPLEMENTATION_PLAN.md) · [learning guide](docs/LEARNING_GUIDE.md)
-- [Development and verification history](docs/PROGRESS.md) · [decisions](docs/decisions/)
-- [Operations](docs/OPERATIONS.md) · [demo recording](docs/DEMO_RECORDING.md) · [release notes and suggested metadata](docs/RELEASE_NOTES.md)
+- [Requirements](docs/REQUIREMENTS.md) · [architecture](docs/ARCHITECTURE.md) · [roadmap](docs/IMPLEMENTATION_PLAN.md) · [learning guide](docs/LEARNING_GUIDE.md) · [progress and verification](docs/PROGRESS.md) · [benchmarks](docs/BENCHMARKS.md) · [operations](docs/OPERATIONS.md) · [decisions](docs/decisions/) · [demo recording](docs/DEMO_RECORDING.md) · [release notes](docs/RELEASE_NOTES.md)
 
 ## Limitations
 

@@ -7,6 +7,10 @@
 - Added a persistent gRPC benchmark client, raw per-trial results, reproducible SVG plots, and reliability repetition tooling.
 - Added real Compose fault logs and concise project documentation.
 
+## Evidence-based resume summary
+
+Built ExecFabric, a C++20 task scheduler with a gRPC coordinator, independent workers, SQLite-backed task leases and bounded retries. Implemented priority/FIFO scheduling, a local thread pool, transactional claims, stale-attempt rejection and crash-recovery tests; verified 30/30 local CTest cases and ran repeated fault experiments plus a 180-trial single-host benchmark matrix. Benchmark outcomes are environment-specific and include no claim of exactly-once side effects or multi-machine scale.
+
 ## Suggested GitHub repository metadata
 
 - **Description:** C++20 distributed task scheduler with gRPC workers, SQLite recovery, lease-based retries, and measured fault tests.

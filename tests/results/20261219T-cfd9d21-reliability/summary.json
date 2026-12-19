@@ -1,0 +1,80 @@
+{
+  "commit": "cfd9d218e0c8f157d286ea5fb081f79db1f0ac34",
+  "measured_at_utc": "2026-12-20T00:43:31.077711+05:30",
+  "worker_and_coordinator_crash_scenarios": {
+    "requested_repetitions_each": 20,
+    "passed_repetitions": 20,
+    "failed_repetitions": 0,
+    "worker_recovery_seconds": [
+      6.072015,
+      6.011823,
+      6.061008,
+      6.065553,
+      6.056307,
+      6.062741,
+      6.074017,
+      6.066158,
+      6.072005,
+      6.096184,
+      6.049692,
+      6.048715,
+      6.06173,
+      6.074733,
+      6.01456,
+      6.071443,
+      6.060837,
+      6.085102,
+      6.018133,
+      6.055247
+    ],
+    "coordinator_recovery_seconds": [
+      10.657429,
+      10.208805,
+      10.712219,
+      10.823396,
+      10.483198,
+      10.479355,
+      11.137258,
+      10.384011,
+      10.209778,
+      10.313562,
+      10.933155,
+      10.717246,
+      10.879204,
+      10.364383,
+      10.376264,
+      10.32915,
+      11.29406,
+      10.314497,
+      10.387803,
+      10.552249
+    ],
+    "median_worker_recovery_seconds": 6.0622355,
+    "median_coordinator_recovery_seconds": 10.4812765
+  },
+  "repeated_unit_scenarios": [
+    {
+      "scenario": "concurrent_claims",
+      "requested_repetitions": 100,
+      "passed_repetitions": 100,
+      "return_code": 0
+    },
+    {
+      "scenario": "duplicate_completion",
+      "requested_repetitions": 100,
+      "passed_repetitions": 100,
+      "return_code": 0
+    }
+  ],
+  "stress_workload": {
+    "handler": "cpu_bound",
+    "tasks": 1000,
+    "workers": 4,
+    "capacity_per_worker": 4,
+    "successful_trials": 5,
+    "median_completion_tasks_per_second": 58.247,
+    "source_raw_csv": "benchmarks/results/20261219T182103Z-cfd9d21-local/raw.csv",
+    "note": "Completed by the separately run full benchmark matrix as planned; five trials at this exact stress configuration succeeded."
+  },
+  "limitations": "Recovery timing measures process failure to successful task observation on one host; it is not a production availability SLO. Crash repetitions reuse one isolated database per invocation and exercise the existing distributed integration scenario."
+}
