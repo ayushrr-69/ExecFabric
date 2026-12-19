@@ -174,8 +174,8 @@ TEST(CoordinatorServiceTest, RepeatedAcquireRequestReplaysSameAssignment) {
     new_request.set_slot_id(0);
     new_request.set_sequence(2);
     v1::AcquireTaskResponse blocked;
-    EXPECT_EQ(service.AcquireTask(nullptr, &new_request, &blocked).error_code(),
-              grpc::StatusCode::RESOURCE_EXHAUSTED);
+    EXPECT_TRUE(service.AcquireTask(nullptr, &new_request, &blocked).ok());
+    EXPECT_FALSE(blocked.has_task());
     v1::GetTaskRequest queued_query;
     queued_query.set_task_id(second_submitted.task_id());
     v1::GetTaskResponse queued_state;

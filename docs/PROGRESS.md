@@ -107,7 +107,8 @@ The original milestone review approved commit `f87df84690a224668a132b406016d4cf7
 ### Verification
 
 - Local Windows CMake configuration was attempted. It is blocked because the selected generator invokes `nmake`, which is not installed (`Running 'nmake' '-?' failed: no such file or directory`). WSL remains inaccessible in this sandbox (`Wsl/E_ACCESSDENIED`). This is an environment limitation; it does not verify compilation.
-- Linux regular and ThreadSanitizer workflows have been updated to install SQLite development headers. Build and test results are pending hosted CI for the final commit; no local or CI result is claimed yet.
+- GitHub Actions run 17 for commit `ecdc197c434f3a139fdbdfeb66c7cfb85292519d` built both regular and ThreadSanitizer targets successfully. Both CTest jobs then failed on two assertions: the replay test expected `RESOURCE_EXHAUSTED` instead of a successful empty assignment when capacity is full, and terminal task status no longer showed the worker because completion cleared `worker_id`. The test now checks the empty assignment and completion preserves the final worker ID. Reverification on the follow-up commit is pending.
+- Linux regular and ThreadSanitizer workflows have been updated to install SQLite development headers. A passing result for the final commit is pending hosted CI; no passing result is claimed yet.
 - Benchmarking has not been run; no performance results are claimed.
 
 ### Current limitations and review notes

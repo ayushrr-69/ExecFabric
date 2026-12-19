@@ -276,11 +276,12 @@ grpc::Status CoordinatorService::ReportCompletion(grpc::ServerContext*, const v1
         }
         const bool retry = !request->succeeded() && attempt < attempt_limit;
         const int new_state = request->succeeded() ? v1::SUCCEEDED : (retry ? v1::QUEUED : v1::FAILED);
-        Statement update(database_, "UPDATE tasks SET state=?,worker_id=NULL,session_id=NULL,lease_deadline_ms=NULL,result=?,error=?,updated_ms=?,receipt_session=?,receipt_attempt=?,receipt_succeeded=?,receipt_result=?,receipt_error=?,enqueue_seq=CASE WHEN ?=1 THEN (SELECT COALESCE(MAX(enqueue_seq),0)+1 FROM tasks) ELSE enqueue_seq END WHERE id=? AND state=2 AND attempt=?");
-        sqlite3_bind_int(update.get(), 1, new_state); bind_text(update.get(), 2, retry ? "" : request->result()); bind_text(update.get(), 3, request->succeeded() || retry ? (retry ? "" : request->error()) : request->error());
-        sqlite3_bind_int64(update.get(), 4, now_ms()); bind_text(update.get(), 5, request->session_id()); sqlite3_bind_int64(update.get(), 6, request->attempt());
-        sqlite3_bind_int(update.get(), 7, request->succeeded()); bind_text(update.get(), 8, request->result()); bind_text(update.get(), 9, request->error());
-        sqlite3_bind_int(update.get(), 10, retry); sqlite3_bind_int64(update.get(), 11, request->task_id()); sqlite3_bind_int64(update.get(), 12, request->attempt());
+        Statement update(database_, "UPDATE tasks SET state=?,worker_id=CASE WHEN ?=1 THEN NULL ELSE worker_id END,session_id=NULL,lease_deadline_ms=NULL,result=?,error=?,updated_ms=?,receipt_session=?,receipt_attempt=?,receipt_succeeded=?,receipt_result=?,receipt_error=?,enqueue_seq=CASE WHEN ?=1 THEN (SELECT COALESCE(MAX(enqueue_seq),0)+1 FROM tasks) ELSE enqueue_seq END WHERE id=? AND state=2 AND attempt=?");
+        sqlite3_bind_int(update.get(), 1, new_state); sqlite3_bind_int(update.get(), 2, retry);
+        bind_text(update.get(), 3, retry ? "" : request->result()); bind_text(update.get(), 4, retry ? "" : request->error());
+        sqlite3_bind_int64(update.get(), 5, now_ms()); bind_text(update.get(), 6, request->session_id()); sqlite3_bind_int64(update.get(), 7, request->attempt());
+        sqlite3_bind_int(update.get(), 8, request->succeeded()); bind_text(update.get(), 9, request->result()); bind_text(update.get(), 10, request->error());
+        sqlite3_bind_int(update.get(), 11, retry); sqlite3_bind_int64(update.get(), 12, request->task_id()); sqlite3_bind_int64(update.get(), 13, request->attempt());
         if (sqlite3_step(update.get()) != SQLITE_DONE || sqlite3_changes(database_) != 1) throw std::runtime_error(sqlite3_errmsg(database_));
         Statement receipt(database_, "INSERT INTO completion_receipts(task_id,session_id,attempt,succeeded,result,error) VALUES(?,?,?,?,?,?)");
         sqlite3_bind_int64(receipt.get(), 1, request->task_id()); bind_text(receipt.get(), 2, request->session_id());
