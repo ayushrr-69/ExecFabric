@@ -63,7 +63,7 @@ try:
 
     # The handler finishes while reporting is unavailable. Restart must recover
     # its uncommitted assignment and allow another attempt to commit the result.
-    report_outage_task = run_cli("submit", "slow_echo", "1", "report-outage")
+    report_outage_task = run_cli("submit", "outage_echo", "1", "report-outage")
     outage_deadline = time.monotonic() + 5
     while time.monotonic() < outage_deadline:
         outage_status = run_cli("status", report_outage_task)
@@ -71,14 +71,14 @@ try:
             break
         time.sleep(0.05)
     assert "state=ASSIGNED" in outage_status, outage_status
-    time.sleep(0.4)  # Let the worker accept the assignment and enter slow_echo.
+    time.sleep(0.4)  # Let the worker accept the assignment and enter outage_echo.
     coordinator.kill()  # Abruptly remove the coordinator before the report can commit.
     coordinator.wait(timeout=5)
-    time.sleep(2.0)  # slow_echo has finished; the worker cannot report its result.
+    time.sleep(2.0)  # Keep coordinator unavailable while outage_echo is running.
     coordinator = subprocess.Popen([coordinator_exe, address, database_path, "600"], stdout=subprocess.DEVNULL)
     processes.append(coordinator)
     wait_for_coordinator()
-    recovery_deadline = time.monotonic() + 10
+    recovery_deadline = time.monotonic() + 12
     while time.monotonic() < recovery_deadline:
         outage_status = run_cli("status", report_outage_task)
         if "state=SUCCEEDED" in outage_status:

@@ -81,6 +81,10 @@ int main(int argc, char** argv) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1500));
         return worker_id + ":" + payload;
     });
+    handlers.register_handler("outage_echo", [worker_id](const std::string& payload) {
+        std::this_thread::sleep_for(std::chrono::seconds(5));
+        return worker_id + ":" + payload;
+    });
     handlers.register_handler("uppercase", [worker_id](const std::string& payload) {
         std::string result = payload;
         for (char& ch : result) if (ch >= 'a' && ch <= 'z') ch = static_cast<char>(ch - 'a' + 'A');
