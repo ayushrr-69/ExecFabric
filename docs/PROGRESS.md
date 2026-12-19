@@ -87,7 +87,32 @@ The original milestone review approved commit `f87df84690a224668a132b406016d4cf7
 - GitHub Actions run 15 for commit `bd679d55e30aea96aba34c44c3006247bcfe7171` passed regular CTest 15/15, 0 failed, total 3.82 seconds, and ThreadSanitizer CTest 15/15, 0 failed, total 23.19 seconds. The multiprocess SIGTERM drain test passed in 3.61 seconds regular and 22.77 seconds under TSan.
 - CI run: https://github.com/ayushrr-69/ExecFabric/actions/runs/50467369899
 
-### Known limitations
+### Milestone 2 limitations at approval
 
-- All coordinator task/session/assignment state is lost on process restart. Worker loss can leave tasks assigned indefinitely.
-- The worker supports `echo` and `uppercase` handlers. No SQLite, lease expiry, retries, recovery, DAG, or dashboard is included.
+- At the approved Milestone 2 boundary, coordinator task/session/assignment state was volatile and worker loss could leave tasks assigned. Milestone 3 is implementing durable task state and lease-based recovery; see the current milestone section below.
+- The worker supports registered demo handlers (`echo`, `slow_echo`, and `uppercase`). DAG scheduling and a dashboard remain out of scope.
+
+## Milestone 3 · Durable coordinator state and failure recovery
+
+### Implementation in progress
+
+- Added SQLite as the coordinator's task source of truth. Submission, assignment, completion state, result/error, attempt limit, lease, and completion receipts are persisted. Task acquisition uses a transaction and the priority/FIFO index.
+- Coordinator startup reconciles persisted assignments before serving traffic: eligible attempts return to `QUEUED`, and exhausted attempts become `FAILED`. Old in-memory worker sessions are invalidated; workers detect this through heartbeats and register again using their stable process-instance identity.
+- Added coordinator-controlled leases, periodic expiration, active-attempt heartbeat renewal, attempt-limit enforcement, stale completion checks against the lease deadline, and a durable completion-receipt table.
+- Preserved per-slot acquisition sequences, stable request IDs, bounded replay state, idempotent acknowledgment, worker capacity tracking, and the existing LocalExecutor.
+- Coordinator executable accepts optional database path and lease-duration arguments. CLI task submission accepts an optional attempt limit (default 3, range 1–100).
+- Added unit coverage for durable task recovery and terminal outcomes, lease expiry and reassignment, stale report rejection, attempt exhaustion, and injected SQLite write failure. Extended the process integration to kill an assigned worker and restart the coordinator against the same database.
+- Updated README, architecture, and learning guide. The learning guide introduces all eight requested durability and recovery concepts.
+
+### Verification
+
+- Local Windows CMake configuration was attempted. It is blocked because the selected generator invokes `nmake`, which is not installed (`Running 'nmake' '-?' failed: no such file or directory`). WSL remains inaccessible in this sandbox (`Wsl/E_ACCESSDENIED`). This is an environment limitation; it does not verify compilation.
+- Linux regular and ThreadSanitizer workflows have been updated to install SQLite development headers. Build and test results are pending hosted CI for the final commit; no local or CI result is claimed yet.
+- Benchmarking has not been run; no performance results are claimed.
+
+### Current limitations and review notes
+
+- Coordinator worker sessions and acquisition replay records are intentionally volatile and are invalidated at coordinator restart. Persisted tasks and receipts remain durable.
+- This remains a single-coordinator, single-host SQLite design. It does not provide coordinator failover, replicated storage, exactly-once execution, or exactly-once side effects.
+- Lease expiry cannot stop a handler that is still running. The handler may overlap with a later attempt, so registered handlers should be repeat-safe.
+- Milestone 3 is not complete until regular and ThreadSanitizer CI pass for the pushed commit and the multi-process failure tests are verified.

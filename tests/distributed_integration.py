@@ -1,11 +1,14 @@
 import subprocess
 import sys
+import tempfile
 import time
 
 
 coordinator_exe, worker_exe, cli_exe = sys.argv[1:4]
 address = "127.0.0.1:50127"
 processes = []
+database_dir = tempfile.TemporaryDirectory(prefix="execfabric-integration-")
+database_path = database_dir.name + "/coordinator.db"
 
 
 def run_cli(*arguments):
@@ -13,7 +16,7 @@ def run_cli(*arguments):
 
 
 try:
-    coordinator = subprocess.Popen([coordinator_exe, address], stdout=subprocess.DEVNULL)
+    coordinator = subprocess.Popen([coordinator_exe, address, database_path, "600"], stdout=subprocess.DEVNULL)
     processes.append(coordinator)
     time.sleep(0.5)
     workers = [
@@ -59,7 +62,7 @@ try:
         process for process in workers
         if process.args[2] == assigned_worker
     )
-    worker_process.terminate()
+    worker_process.kill()
     worker_process.wait(timeout=8)
 
     shutdown_deadline = time.monotonic() + 5
@@ -69,6 +72,15 @@ try:
             break
         time.sleep(0.05)
     assert "state=SUCCEEDED" in shutdown_status, shutdown_status
+
+    # A coordinator process restart must retain terminal task outcomes and recover queued work.
+    coordinator.terminate()
+    coordinator.wait(timeout=5)
+    coordinator = subprocess.Popen([coordinator_exe, address, database_path, "600"], stdout=subprocess.DEVNULL)
+    processes.append(coordinator)
+    time.sleep(0.5)
+    for task_id in task_ids + [shutdown_task]:
+        assert "state=SUCCEEDED" in run_cli("status", task_id), task_id
 finally:
     for process in reversed(processes):
         process.terminate()
@@ -78,3 +90,4 @@ finally:
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait()
+    database_dir.cleanup()

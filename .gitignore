@@ -9,6 +9,8 @@ __pycache__/
 .pytest_cache/
 
 # Local runtime data
+*.db
+*.db-*
 *.sqlite
 *.sqlite-*
 *.sqlite3

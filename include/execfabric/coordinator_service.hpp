@@ -3,15 +3,23 @@
 #include "execfabric.grpc.pb.h"
 
 #include <cstdint>
+#include <chrono>
 #include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
+#include <sqlite3.h>
 
 namespace execfabric {
 
 class CoordinatorService final : public v1::Coordinator::Service {
 public:
+    explicit CoordinatorService(const std::string& database_path = ":memory:",
+                                std::chrono::milliseconds lease_duration = std::chrono::seconds(10));
+    ~CoordinatorService() override;
+    CoordinatorService(const CoordinatorService&) = delete;
+    CoordinatorService& operator=(const CoordinatorService&) = delete;
+    void ExpireLeases();
     grpc::Status SubmitTask(grpc::ServerContext*, const v1::SubmitTaskRequest*,
                             v1::SubmitTaskResponse*) override;
     grpc::Status GetTask(grpc::ServerContext*, const v1::GetTaskRequest*,
@@ -24,18 +32,10 @@ public:
                                         v1::AcknowledgeAcquisitionResponse*) override;
     grpc::Status ReportCompletion(grpc::ServerContext*, const v1::ReportCompletionRequest*,
                                   v1::ReportCompletionResponse*) override;
+    grpc::Status Heartbeat(grpc::ServerContext*, const v1::HeartbeatRequest*,
+                           v1::HeartbeatResponse*) override;
 
 private:
-    struct TaskRecord {
-        v1::SubmitTaskRequest request;
-        v1::TaskState state{v1::QUEUED};
-        std::string worker_id;
-        std::string session_id;
-        std::uint64_t attempt{};
-        std::string result;
-        std::string error;
-        bool completion_succeeded{};
-    };
     struct WorkerRecord {
         struct SlotRecord {
             std::uint64_t next_sequence{1};
@@ -47,14 +47,14 @@ private:
         std::string worker_id;
         std::uint32_t capacity{};
         std::uint32_t outstanding{};
+        std::chrono::steady_clock::time_point last_heartbeat;
         std::unordered_map<std::uint32_t, SlotRecord> slots;
     };
 
     std::mutex mutex_;
-    std::uint64_t next_task_id_{1};
     std::uint64_t next_session_id_{1};
-    std::vector<std::uint64_t> ready_;
-    std::unordered_map<std::uint64_t, TaskRecord> tasks_;
+    sqlite3* database_{};
+    std::chrono::milliseconds lease_duration_;
     std::unordered_map<std::string, WorkerRecord> workers_;
     std::unordered_map<std::string, std::string> process_sessions_;
 };

@@ -9,6 +9,7 @@ option(EXECFABRIC_ENABLE_TSAN "Build with ThreadSanitizer (supported Clang/GCC o
 option(EXECFABRIC_BUILD_TESTS "Build GoogleTest concurrency tests" ON)
 
 find_package(Threads REQUIRED)
+find_package(SQLite3 REQUIRED)
 find_package(Protobuf REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(GRPC REQUIRED IMPORTED_TARGET grpc++)
@@ -49,7 +50,7 @@ target_link_libraries(local_execution_demo PRIVATE execfabric)
 
 add_library(execfabric_coordinator src/coordinator/coordinator_service.cpp)
 target_include_directories(execfabric_coordinator PUBLIC include)
-target_link_libraries(execfabric_coordinator PUBLIC execfabric_proto Threads::Threads)
+target_link_libraries(execfabric_coordinator PUBLIC execfabric_proto Threads::Threads SQLite::SQLite3)
 add_executable(execfabric_coordinator_server src/coordinator/main.cpp)
 target_link_libraries(execfabric_coordinator_server PRIVATE execfabric_coordinator)
 add_executable(execfabric_worker src/worker/main.cpp)

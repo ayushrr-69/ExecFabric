@@ -9,6 +9,7 @@ service Coordinator {
   rpc AcquireTask(AcquireTaskRequest) returns (AcquireTaskResponse);
   rpc AcknowledgeAcquisition(AcknowledgeAcquisitionRequest) returns (AcknowledgeAcquisitionResponse);
   rpc ReportCompletion(ReportCompletionRequest) returns (ReportCompletionResponse);
+  rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse);
 }
 
 enum TaskState {
@@ -23,6 +24,7 @@ message SubmitTaskRequest {
   string handler_type = 1;
   string payload = 2;
   int32 priority = 3;
+  uint32 attempt_limit = 4;
 }
 message SubmitTaskResponse { uint64 task_id = 1; }
 message GetTaskRequest { uint64 task_id = 1; }
@@ -67,3 +69,6 @@ message ReportCompletionRequest {
   string error = 6;
 }
 message ReportCompletionResponse { bool accepted = 1; bool duplicate = 2; }
+message ActiveAttempt { uint64 task_id = 1; uint64 attempt = 2; }
+message HeartbeatRequest { string session_id = 1; repeated ActiveAttempt active_attempts = 2; }
+message HeartbeatResponse { bool session_valid = 1; }

@@ -1,5 +1,39 @@
 # Learning guide
 
+## Milestone 3 · Durable coordinator state and recovery
+
+### Volatile memory and persistent storage
+
+Process memory is fast but disappears when the process exits. A database file survives coordinator restarts and becomes the source of truth for tasks. Worker threads may cache live sessions and capacity, but the coordinator reconstructs task scheduling state from SQLite at startup.
+
+### SQLite and relational database fundamentals
+
+SQLite stores rows in tables inside a local database file. Task IDs are primary keys. Fields such as state, priority, attempt, lease deadline, and result belong in columns so queries and constraints can inspect them. An index over state, descending priority, and enqueue sequence helps select ready work in the intended order. Foreign key-like session references are in-memory identities for this milestone because worker registrations are invalidated at restart.
+
+### Transactions and atomicity
+
+A transaction groups related SQL statements into one all-or-nothing change. Claiming a task must atomically select an eligible row, mark it assigned, increment its attempt, and store its worker session and lease deadline. If any statement fails, rollback prevents partial state such as a task removed from the queue without an owner. Keep transactions short and never run a handler or outbound RPC inside one.
+
+### Leases and lease expiration
+
+A lease grants a worker temporary authority to report one task attempt until a coordinator-controlled deadline. It is not proof that the handler stopped when the deadline passed. A sweep can requeue an expired attempt if retries remain or mark it failed after the attempt limit. Completion must check the deadline itself, even when the sweep has not run yet.
+
+### Heartbeats and session liveness
+
+Workers periodically tell the coordinator that a session is active and renew leases for specific running attempts. The coordinator measures the deadline using its own clock. A heartbeat uses a bounded RPC deadline. Missing heartbeats eventually make the session eligible for lease expiration. At coordinator restart, old sessions are invalid, so workers must register again.
+
+### Attempts and stale completion rejection
+
+Each task has a monotonically increasing attempt number. Completion requests carry task ID, session ID, and attempt number. The coordinator accepts a result only when all three still match the active assignment and the lease remains valid. A late result from a timed-out attempt cannot replace a newer attempt's result.
+
+### At-least-once execution and side effects
+
+If a worker finishes work but its completion is not committed, the lease may expire and another worker may execute the task again. This is at-least-once execution. A database transaction can make coordinator state changes atomic, but it cannot atomically include arbitrary external side effects from a handler. Therefore this milestone does not promise exactly-once execution or exactly-once side effects. Demo handlers should be repeat-safe.
+
+### Crash recovery and coordinator restart
+
+The database transaction boundary determines which task transition survived a crash. On startup, the coordinator opens SQLite, invalidates old in-memory worker sessions, and reconciles persisted assignments according to attempt limits. Queued tasks, terminal results, attempts, and completion receipts remain available. Loss of the database file is still loss of task history because there is one local coordinator and one local database.
+
 Read each section alongside the corresponding milestone. Begin with the execution flow, then use the tests to see how the design behaves under concurrency or failure.
 
 ## Milestone 1 · Local executor

@@ -3,6 +3,7 @@
 #include <grpcpp/grpcpp.h>
 
 #include <chrono>
+#include <cstdint>
 #include <iostream>
 #include <string>
 
@@ -14,7 +15,7 @@ void set_deadline(grpc::ClientContext& context) {
 
 int main(int argc, char** argv) {
     if (argc < 3) {
-        std::cerr << "Usage: execfabric_cli <address> submit <handler> <priority> <payload>\n"
+        std::cerr << "Usage: execfabric_cli <address> submit <handler> <priority> <payload> [attempt-limit]\n"
                      "       execfabric_cli <address> status <task-id>\n";
         return 2;
     }
@@ -22,11 +23,12 @@ int main(int argc, char** argv) {
     auto stub = execfabric::v1::Coordinator::NewStub(channel);
     const std::string command = argv[2];
     grpc::Status status;
-    if (command == "submit" && argc == 6) {
+    if (command == "submit" && (argc == 6 || argc == 7)) {
         execfabric::v1::SubmitTaskRequest request;
         request.set_handler_type(argv[3]);
         request.set_priority(std::stoi(argv[4]));
         request.set_payload(argv[5]);
+        if (argc == 7) request.set_attempt_limit(static_cast<std::uint32_t>(std::stoul(argv[6])));
         execfabric::v1::SubmitTaskResponse response;
         grpc::ClientContext context;
         set_deadline(context);

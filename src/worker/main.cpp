@@ -68,7 +68,9 @@ int main(int argc, char** argv) {
         std::cerr << "Worker registration failed: " << status.error_message() << '\n';
         return 1;
     }
-    const std::string session_id = registered.session_id();
+    std::mutex session_mutex;
+    std::string session_id = registered.session_id();
+    auto current_session = [&] { std::lock_guard lock(session_mutex); return session_id; };
 
     execfabric::HandlerRegistry handlers;
     handlers.register_handler("echo", [worker_id](const std::string& payload) {
@@ -87,21 +89,22 @@ int main(int argc, char** argv) {
 
     std::mutex mutex;
     std::condition_variable changed;
-    std::map<std::uint64_t, std::uint64_t> attempts;
+    std::map<std::uint64_t, std::pair<std::uint64_t, std::string>> attempts;
     std::vector<execfabric::v1::ReportCompletionRequest> reports;
     bool acquisition_finished = false;
     std::atomic<bool> report_delivery_failed{};
 
     execfabric::LocalExecutor executor(capacity, handlers, [&](execfabric::TaskOutcome outcome) {
         execfabric::v1::ReportCompletionRequest report;
-        report.set_session_id(session_id);
         report.set_task_id(outcome.task_id);
         report.set_succeeded(outcome.succeeded);
         report.set_result(outcome.result);
         report.set_error(outcome.error);
         {
             std::lock_guard lock(mutex);
-            report.set_attempt(attempts.at(outcome.task_id));
+            const auto& attempt = attempts.at(outcome.task_id);
+            report.set_attempt(attempt.first);
+            report.set_session_id(attempt.second);
             reports.push_back(std::move(report));
         }
         changed.notify_all();
@@ -109,14 +112,54 @@ int main(int argc, char** argv) {
 
     std::signal(SIGINT, stop);
     std::signal(SIGTERM, stop);
+    std::atomic<bool> heartbeat_running{true};
+    std::thread heartbeat([&] {
+        while (heartbeat_running.load()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            if (!heartbeat_running.load()) break;
+            execfabric::v1::HeartbeatRequest request;
+            request.set_session_id(current_session());
+            {
+                std::lock_guard lock(mutex);
+                for (const auto& [task_id, attempt] : attempts) {
+                    auto* active = request.add_active_attempts();
+                    active->set_task_id(task_id);
+                    active->set_attempt(attempt.first);
+                }
+            }
+            execfabric::v1::HeartbeatResponse response;
+            grpc::ClientContext context;
+            context.set_deadline(Clock::now() + std::chrono::seconds(2));
+            const auto heartbeat_status = stub->Heartbeat(&context, request, &response);
+            if (heartbeat_status.error_code() == grpc::StatusCode::UNAUTHENTICATED) {
+                for (int retry = 0; retry < report_attempt_limit; ++retry) {
+                    execfabric::v1::RegisterWorkerResponse renewed;
+                    grpc::ClientContext register_context;
+                    register_context.set_deadline(Clock::now() + std::chrono::seconds(2));
+                    if (stub->RegisterWorker(&register_context, registration, &renewed).ok()) {
+                        std::lock_guard lock(session_mutex);
+                        session_id = renewed.session_id();
+                        break;
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100 * (retry + 1)));
+                }
+            }
+        }
+    });
     std::vector<std::thread> acquirers;
     for (std::size_t slot = 0; slot < capacity; ++slot) {
         acquirers.emplace_back([&, slot] {
             std::uint64_t sequence = 1;
+            std::string sequence_session;
             while (running.load()) {
+                const auto acquisition_session = current_session();
+                if (sequence_session != acquisition_session) {
+                    sequence_session = acquisition_session;
+                    sequence = 1;
+                }
                 const auto request_id = instance_id + "-" + std::to_string(slot) + "-" + std::to_string(sequence);
                 execfabric::v1::AcquireTaskRequest request;
-                request.set_session_id(session_id);
+                request.set_session_id(acquisition_session);
                 request.set_request_id(request_id);
                 request.set_slot_id(static_cast<std::uint32_t>(slot));
                 request.set_sequence(sequence);
@@ -136,7 +179,7 @@ int main(int argc, char** argv) {
                 if (assignment.has_task()) {
                     {
                         std::lock_guard lock(mutex);
-                        attempts[assignment.task_id()] = assignment.attempt();
+                        attempts[assignment.task_id()] = {assignment.attempt(), acquisition_session};
                     }
                     if (!executor.submit({assignment.task_id(), assignment.priority(),
                                           assignment.handler_type(), assignment.payload()})) {
@@ -145,21 +188,24 @@ int main(int argc, char** argv) {
                     }
                 }
                 execfabric::v1::AcknowledgeAcquisitionRequest ack;
-                ack.set_session_id(session_id);
+                ack.set_session_id(acquisition_session);
                 ack.set_request_id(request_id);
                 ack.set_slot_id(static_cast<std::uint32_t>(slot));
                 ack.set_sequence(sequence);
                 int ack_retries = 0;
                 bool acked = false;
+                bool session_lost = false;
                 while (running.load() || ack_retries < report_attempt_limit) {
                     execfabric::v1::AcknowledgeAcquisitionResponse ack_response;
                     grpc::ClientContext ack_context;
                     ack_context.set_deadline(Clock::now() + std::chrono::seconds(2));
                     const auto ack_status = stub->AcknowledgeAcquisition(&ack_context, ack, &ack_response);
                     if (ack_status.ok() && ack_response.acknowledged()) { acked = true; break; }
+                    if (ack_status.error_code() == grpc::StatusCode::UNAUTHENTICATED) { session_lost = true; break; }
                     if (!running.load()) ++ack_retries;
                     std::this_thread::sleep_for(std::chrono::milliseconds(100));
                 }
+                if (session_lost) continue;
                 if (!acked) return;
                 ++sequence;
                 if (!assignment.has_task()) std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -185,6 +231,9 @@ int main(int argc, char** argv) {
                 if (report_status.error_code() == grpc::StatusCode::FAILED_PRECONDITION ||
                     report_status.error_code() == grpc::StatusCode::NOT_FOUND) {
                     std::cerr << "Completion rejected: " << report_status.error_message() << '\n';
+                    std::lock_guard lock(mutex);
+                    attempts.erase(report.task_id());
+                    reports.erase(reports.begin());
                     break;
                 }
                 retry = std::min(retry + 1, 20);
@@ -216,5 +265,7 @@ int main(int argc, char** argv) {
     }
     changed.notify_all();
     reporter.join();
+    heartbeat_running.store(false);
+    heartbeat.join();
     return report_delivery_failed.load() ? 1 : 0;
 }
