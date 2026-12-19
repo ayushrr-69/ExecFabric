@@ -1,56 +1,80 @@
 # ExecFabric
 
-ExecFabric is a C++20 distributed task scheduler with a single gRPC coordinator, independent worker processes, and SQLite-backed task state. It schedules registered handlers by priority/FIFO order and recovers eligible unfinished attempts after worker or coordinator failure.
+ExecFabric is a C++20 distributed task scheduler with a single gRPC coordinator, independent worker processes, and SQLite-backed task state. It schedules registered handlers by priority/FIFO order and retries eligible work after worker or coordinator failure.
 
-## CI and verified results
+## Verified results
 
-[![C++ CI](https://github.com/ayushrr-69/ExecFabric/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/ayushrr-69/ExecFabric/actions/workflows/ci.yml)
+| Evidence | Observed result |
+| --- | --- |
+| Regular hosted Ubuntu CTest | **30/30 passed** |
+| Hosted ThreadSanitizer CTest | **30/30 passed**, no diagnostics |
+| Worker crash experiments | **20/20 recovered** |
+| Coordinator crash/restart experiments | **20/20 recovered** |
+| Local benchmark matrix | **180/180 trials completed** |
+| Controlled-delay comparison | **3.29x** measured throughput for four workers vs. one |
 
-Regular CTest, ThreadSanitizer, and Docker Compose checks run in Ubuntu CI. See [the progress log](docs/PROGRESS.md) for exact commit SHAs, pass counts, fault outcomes, and measured benchmark data. Results describe tested runs, not production reliability or performance guarantees.
+The CI results are from [GitHub Actions run 46](https://github.com/ayushrr-69/ExecFabric/actions/runs/50529287744), commit [`1029f678`](https://github.com/ayushrr-69/ExecFabric/commit/1029f678b1f688f10c4d61310921cfc9389e7893). That commit predates the repository-hygiene-only changes currently being prepared; see [verification records](docs/VERIFICATION.md) for scope and exact references. The fault experiments and benchmark are single-host Docker Desktop measurements, not multi-machine scaling or production reliability evidence.
 
-## Real execution and recovery
+The 3.29x result is specifically for 1,000 `benchmark_delay` tasks, 10 ms controlled handler delay, worker capacity one, and five trials: median completion throughput was 17.582 tasks/s with one worker and 57.918 tasks/s with four. End-to-end measurements include client, RPC, polling, and container overhead. See the [raw results and environment](benchmarks/results/20261219T182103Z-cfd9d21-local/) and [benchmark methodology](docs/BENCHMARKS.md).
 
-The [Compose smoke test](tests/docker_compose_smoke.py) uses real processes to verify work on both workers, completed-result persistence after coordinator restart, and attempt-2 recovery after a worker is killed. Its captured [fault-demo output](assets/demos/compose-fault-demo.log) is run evidence; the [recording guide](docs/DEMO_RECORDING.md) explains how to reproduce it or capture a fresh terminal session.
+![Measured throughput by worker configuration](assets/benchmark-throughput.svg)
 
 ## Architecture
 
 ![ExecFabric process and storage architecture](assets/architecture.svg)
 
-## Core capabilities
+The CLI submits and queries tasks. The coordinator owns priority/FIFO scheduling, atomic assignment, worker sessions, metrics, leases, retries, and durable state. Workers pull tasks and execute registered handlers through the independent local thread pool. SQLite transactions preserve committed task state across coordinator restarts.
 
-Thread-safe priority scheduling and fixed-size C++20 execution; unary gRPC submission, worker registration, pull acquisition, heartbeats and completion; SQLite transactions, leases and bounded retries; lifecycle logs, task metrics, private Compose deployment and regular/TSan CI.
+## Features
 
-## Measurements
+- C++20 local executor with a thread-safe priority queue and fixed-size thread pool.
+- Unary gRPC APIs for task submission/status, worker registration, task acquisition, heartbeat, completion, and metrics.
+- SQLite-backed task state, coordinator-controlled leases, bounded attempts, and rejection of stale completions.
+- Private Docker Compose deployment with one coordinator and two workers.
+- Deterministic unit and multiprocess recovery tests, Ubuntu CI, and an empirical benchmark harness.
 
-The persistent [gRPC benchmark client](benchmarks/grpc_benchmark.cpp) reuses one channel per trial and measures controlled-delay and CPU-bound handlers. The [throughput](assets/benchmark-throughput.svg), [latency](assets/benchmark-latency.svg), and [speedup](assets/benchmark-speedup.svg) charts are generated from committed raw data.
+## Quick start
 
-Local Windows 11/WSL2 Docker Desktop results for 1,000 tasks are medians of five trials per configuration. Throughput is tasks/s; status polling and local container overhead contribute to end-to-end latency.
-
-| Handler | Capacity each | 1 worker | 2 workers | 4 workers |
-| --- | ---: | ---: | ---: | ---: |
-| `benchmark_delay` | 1 | 17.58 | 33.91 | 57.92 |
-| `benchmark_delay` | 4 | 60.90 | 60.19 | 60.06 |
-| `cpu_bound` | 1 | 25.78 | 65.09 | 59.65 |
-| `cpu_bound` | 4 | 63.08 | 59.00 | 58.25 |
-
-Across the full matrix, delay-handler p50/p95 ranged 5.85–25.90/9.81–48.41 s; CPU-handler p50/p95 ranged 7.84–8.78/14.34–26.95 s. These local runs show a capacity-one delay improvement with more workers, while capacity-four runs plateau near 60 tasks/s; they do not establish multi-machine scaling. Full methods, environment, p99, all configurations and raw samples are in [benchmark results](docs/BENCHMARKS.md).
-
-## Docker quick start
+Build and run tests on a Linux C++20 toolchain with CMake, gRPC, Protobuf, SQLite, and GoogleTest:
 
 ```sh
-docker compose build && docker compose up -d
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+./build/local_execution_demo
+```
+
+Run the local executor demo with the project target documented in CMake. For the distributed deployment, Docker Desktop or Docker Engine with Compose is required:
+
+```sh
+docker compose build
+docker compose up --detach
 docker compose ps
 docker compose exec coordinator /app/execfabric_cli coordinator:50051 submit echo 0 hello
 docker compose exec coordinator /app/execfabric_cli coordinator:50051 metrics
+docker compose logs --follow coordinator worker-a worker-b
 docker compose down
 ```
 
-The gRPC endpoint stays on a private internal network. SQLite data remains in the named volume `execfabric_coordinator-data` after `docker compose down`; remove that volume only when you intend to delete the local database. See [operations](docs/OPERATIONS.md) for shutdown, cleanup, health checks, and recovery demonstrations.
+The Compose network is internal and does not publish the gRPC endpoint on the host. SQLite data remains in the named volume after `docker compose down`. Remove that volume only when intentionally deleting the database. See the [operations guide](docs/OPERATIONS.md) for task status, shutdown, persistence, and fault recovery commands.
+
+## Fault recovery and testing
+
+Run the isolated multi-process Docker smoke test with:
+
+```sh
+python3 tests/docker_compose_smoke.py
+```
+
+It verifies that both workers execute work, committed results survive coordinator restart, and killing a task-owning worker leads to lease expiry and reassignment on a later attempt. It uses an isolated Compose project and cleans up its own resources. For regular and ThreadSanitizer builds, see [verification commands and results](docs/VERIFICATION.md). Hosted Ubuntu is the verified TSan environment; the local WSL2 runtime has previously failed before test execution with an unsupported memory mapping.
+
+## Limitations and security
+
+ExecFabric has one coordinator and one local SQLite database. It provides at-least-once handler execution: a task can run again after an ambiguous completion or expired lease, and external side effects are not exactly once. There is no coordinator failover, replicated storage, multi-host validation, arbitrary client-supplied executable code, or production availability claim.
+
+The gRPC service uses insecure credentials. Compose keeps it on a private internal network with no published port; this is suitable only for trusted local use. Do not expose it publicly without TLS, authentication, authorization, and network controls. Dependencies and base images are not fully pinned by digest/snapshot; review the [security and audit notes](docs/VERIFICATION.md). No license has been selected, so do not infer reuse permissions.
 
 ## Documentation
 
-- [Requirements](docs/REQUIREMENTS.md) · [architecture](docs/ARCHITECTURE.md) · [roadmap](docs/IMPLEMENTATION_PLAN.md) · [learning guide](docs/LEARNING_GUIDE.md) · [progress and verification](docs/PROGRESS.md) · [benchmarks](docs/BENCHMARKS.md) · [operations](docs/OPERATIONS.md) · [decisions](docs/decisions/) · [demo recording](docs/DEMO_RECORDING.md) · [release notes](docs/RELEASE_NOTES.md)
-
-## Limitations
-
-ExecFabric has one coordinator and one local SQLite database. Execution is at least once; a handler may run again after an ambiguous report or expired lease. Stale attempts cannot overwrite coordinator state, but external side effects are not exactly once. There is no coordinator failover, replicated storage, TLS/authenticated transport, multi-host validation, arbitrary executable payloads, DAG scheduler, or production availability claim. The default Compose network is private but uses insecure gRPC credentials and is for trusted local use only.
+- [Requirements](docs/REQUIREMENTS.md) · [architecture](docs/ARCHITECTURE.md) · [learning guide](docs/LEARNING_GUIDE.md) · [verification](docs/VERIFICATION.md)
+- [benchmarks](docs/BENCHMARKS.md) · [operations](docs/OPERATIONS.md) · [architecture decisions](docs/decisions/) · [demo recording](docs/DEMO_RECORDING.md) · [technical release notes](docs/RELEASE_NOTES.md)
