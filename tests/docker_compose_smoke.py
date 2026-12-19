@@ -83,8 +83,9 @@ def main():
     owners = {task["worker"] for task in completed}
     if owners != {"worker-a", "worker-b"}:
         raise RuntimeError(f"Both workers did not execute tasks: {completed}")
-    if {task["result"] for task in completed} != {"worker-a:smoke-a", "worker-b:smoke-b"}:
-        raise RuntimeError(f"Unexpected task results: {completed}")
+    expected_payloads = {first: "smoke-a", second: "smoke-b"}
+    if any(task["result"] != f"{task['worker']}:{expected_payloads[str(task['id'])]}" for task in completed):
+        raise RuntimeError(f"Task result does not match its owner and input: {completed}")
     print(f"two-worker execution passed: {completed}", flush=True)
 
     # A coordinator restart must preserve committed rows in the named SQLite volume.
