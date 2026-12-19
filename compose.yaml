@@ -1,1 +1,63 @@
-Y™Áäx-ÆÈ‹j◊ù¢Îi∫⁄+äßj[hëÈ‹¢ÈÌÁ}¢÷•¢Îi∫ŸbùÎ5name: execfabriÁm-¢Gß≤⁄Óù∆≠yﬁator-data:
+name: execfabric
+
+services:
+  coordinator:
+    build:
+      context: .
+      dockerfile: docker/coordinator.Dockerfile
+    command: ["0.0.0.0:50051", "/var/lib/execfabric/coordinator.db", "${LEASE_DURATION_MS:-10000}"]
+    environment:
+      LEASE_DURATION_MS: "${LEASE_DURATION_MS:-10000}"
+    volumes:
+      - coordinator-data:/var/lib/execfabric
+    networks: [execfabric-private]
+    healthcheck:
+      test: ["CMD", "/app/execfabric_cli", "127.0.0.1:50051", "metrics"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+      start_period: 5s
+    stop_grace_period: 15s
+
+  worker-a:
+    build:
+      context: .
+      dockerfile: docker/worker.Dockerfile
+    command: ["coordinator:50051", "worker-a", "${WORKER_CAPACITY:-2}"]
+    environment:
+      WORKER_CAPACITY: "${WORKER_CAPACITY:-2}"
+    networks: [execfabric-private]
+    depends_on:
+      coordinator:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "kill -0 1"]
+      interval: 5s
+      timeout: 2s
+      retries: 3
+    stop_grace_period: 60s
+
+  worker-b:
+    build:
+      context: .
+      dockerfile: docker/worker.Dockerfile
+    command: ["coordinator:50051", "worker-b", "${WORKER_CAPACITY:-2}"]
+    environment:
+      WORKER_CAPACITY: "${WORKER_CAPACITY:-2}"
+    networks: [execfabric-private]
+    depends_on:
+      coordinator:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "kill -0 1"]
+      interval: 5s
+      timeout: 2s
+      retries: 3
+    stop_grace_period: 60s
+
+networks:
+  execfabric-private:
+    internal: true
+
+volumes:
+  coordinator-data:

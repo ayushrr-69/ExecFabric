@@ -1,1 +1,9 @@
-Yªηx-®ιάjΧΆλiΊΪ+§j[h‘ιάΆινΫ¤θµ©hΊΪn¶X§zΝK™Ϊ]‹™Ϊ]X‚uκΪ$z{-®ιάjΧ ¥υχ–66†Uυπ
+.git
+.github
+build
+build-*
+cmake-build-*
+*.db
+*.db-*
+*.sqlite*
+__pycache__
