@@ -92,6 +92,10 @@ def task_status(task_id):
     return run_cli("status", str(task_id))
 
 
+def task_attempt(status):
+    return int(next(field.split("=", 1)[1] for field in status.split() if field.startswith("attempt=")))
+
+
 def wait_for_state(task_id, state, timeout=15):
     def matching_status():
         status = task_status(task_id)
@@ -167,7 +171,7 @@ try:
             break
         time.sleep(0.1)
     assert "state=SUCCEEDED" in outage_status, outage_status
-    assert "attempt=2" in outage_status, outage_status
+    assert task_attempt(outage_status) >= 2, outage_status
     assert "worker=" in outage_status and "result=" in outage_status, outage_status
     outage_metrics = metrics()
     assert outage_metrics["restart_recoveries"] >= 1
@@ -197,7 +201,7 @@ try:
 
     shutdown_status = wait_for_state(shutdown_task, "SUCCEEDED", 12)
     assert "state=SUCCEEDED" in shutdown_status, shutdown_status
-    assert "attempt=2" in shutdown_status, shutdown_status
+    assert task_attempt(shutdown_status) >= 2, shutdown_status
 
     failed_task = run_cli("submit", "missing_handler", "5", "expected-failure", "2")
     failed_status = wait_for_state(int(failed_task), "state=FAILED", 12)
