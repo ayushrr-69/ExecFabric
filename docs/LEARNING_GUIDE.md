@@ -106,9 +106,9 @@ Explain which operations must commit atomically, why lease expiry can cause dupl
 
 ## Milestones 4 and 5 · Verification and measurement
 
-Practice testing time-dependent logic with a controllable clock and reproducing failures with separate processes. Learn throughput, latency percentiles, resource utilization, and why comparisons should control execution slots and workload cost. Use Python to drive workloads and Google Benchmark for focused local measurements.
+Practice testing time-dependent logic with a controllable clock and reproducing failures with separate processes. Learn throughput, latency percentiles, resource utilization, and why comparisons should control execution slots and workload cost. Use Python to orchestrate runs and a persistent C++ gRPC client to measure the submission/status path without starting a CLI process for every RPC.
 
-Explain what a single-host Compose benchmark measures, how p99 latency can change while throughput stays flat, and which experiment could show whether the executor or coordinator is the bottleneck.
+Explain what a single-host Compose benchmark measures, how p99 latency can change while throughput stays flat, and which experiment could show whether the executor or coordinator is the bottleneck. Compare the CLI baseline with the persistent channel client; their measurements have different client startup costs and must not be merged into one series.
 
 ### Containers and repeatable deployment
 
@@ -118,6 +118,8 @@ Understand health checks as narrow probes. A coordinator metrics RPC proves the 
 
 ### Benchmark method
 
-Submission throughput is accepted tasks divided by the time spent issuing submit calls. Completion throughput is successful tasks divided by elapsed time from the first submission until every result is observed. Per-task end-to-end latency starts before its submit RPC and ends when status polling observes a terminal outcome; it includes CLI process startup, RPC, queueing, handler time, and polling interval. Percentiles describe the observed latency distribution and are not guarantees. Repeated trials and controlled handler duration help distinguish configuration effects from noise, but a single-host Docker experiment does not represent cross-machine network or storage behavior.
+Submission throughput is accepted tasks divided by the time spent issuing submit calls. Completion throughput is successful tasks divided by elapsed time from the first submission until every result is observed. Per-task end-to-end latency starts before its submit RPC and ends when status polling observes a terminal outcome; in the CLI benchmark it includes per-call process startup, while the persistent gRPC client reuses a process, channel, and stub. Both include RPC, queueing, handler time, and polling. Percentiles describe the observed latency distribution and are not guarantees. Repeated trials and controlled-delay and CPU-bound workloads help separate configuration effects from noise, but a single-host Docker experiment does not represent cross-machine network or storage behavior.
 
 Record the exact commit, host/VM environment, compiler and build type, worker process count and capacity, handler, task count, trial count, and every trial result. Keep correctness suites separate from timing runs. A benchmark that fails correctness checks should not report a successful performance result.
+
+The extended reliability runner repeats the process crash scenario and focused concurrent-claim/duplicate-completion unit tests. Recovery duration is the observed interval from an injected worker/coordinator failure until a later successful task result is visible; it is not an availability SLO. Record failures as well as passes, and do not infer long-term reliability from a finite local repetition count.

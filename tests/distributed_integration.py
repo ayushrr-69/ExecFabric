@@ -154,6 +154,7 @@ try:
     assert "state=ASSIGNED" in outage_status, outage_status
     outage_worker = outage_status.split("worker=")[1].split()[0]
     wait_for_task_event(worker_logs[outage_worker], "task_accepted", report_outage_task, 1, 5)
+    coordinator_crash_started = time.monotonic()
     coordinator.kill()  # Abruptly remove the coordinator before the report can commit.
     coordinator.wait(timeout=5)
     wait_for_task_event(worker_logs[outage_worker], "task_finished", report_outage_task, 1, 8)
@@ -168,6 +169,7 @@ try:
     assert "state=SUCCEEDED" in outage_status, outage_status
     assert task_attempt(outage_status) >= 2, outage_status
     assert "worker=" in outage_status and "result=" in outage_status, outage_status
+    coordinator_recovery_seconds = time.monotonic() - coordinator_crash_started
     outage_metrics = metrics()
     assert outage_metrics["restart_recoveries"] >= 1
     assert_capacity_bounds(outage_metrics)
@@ -187,6 +189,7 @@ try:
         if process.args[2] == assigned_worker
     )
     wait_for_task_event(worker_logs[assigned_worker], "task_accepted", shutdown_task, 1, 5)
+    worker_crash_started = time.monotonic()
     worker_process.kill()
     worker_process.wait(timeout=8)
 
@@ -197,6 +200,7 @@ try:
     shutdown_status = wait_for_state(shutdown_task, "SUCCEEDED", 12)
     assert "state=SUCCEEDED" in shutdown_status, shutdown_status
     assert task_attempt(shutdown_status) >= 2, shutdown_status
+    worker_recovery_seconds = time.monotonic() - worker_crash_started
 
     failed_task = run_cli("submit", "missing_handler", "5", "expected-failure", "2")
     failed_status = wait_for_state(int(failed_task), "state=FAILED", 12)
@@ -221,6 +225,8 @@ try:
     print("Priority FIFO tasks:", high_priority_first, high_priority_second, low_priority)
     print("Coordinator-recovered task:", task_status(report_outage_task))
     print("Worker-crash recovered task:", task_status(shutdown_task))
+    print(f"worker_crash_to_success_seconds={worker_recovery_seconds:.6f}")
+    print(f"coordinator_crash_to_success_seconds={coordinator_recovery_seconds:.6f}")
     print("Attempt-exhausted task:", task_status(failed_task))
     print("Fault demonstration complete:", run_cli("metrics"))
 finally:

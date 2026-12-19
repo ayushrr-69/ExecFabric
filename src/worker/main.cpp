@@ -1,4 +1,5 @@
 #include "execfabric.grpc.pb.h"
+#include "execfabric/completion_report_queue.hpp"
 #include "execfabric/handler_registry.hpp"
 #include "execfabric/local_executor.hpp"
 
@@ -10,6 +11,7 @@
 #include <csignal>
 #include <condition_variable>
 #include <cstdint>
+#include <deque>
 #include <iostream>
 #include <map>
 #include <mutex>
@@ -99,6 +101,18 @@ int main(int argc, char** argv) {
         std::this_thread::sleep_for(std::chrono::seconds(5));
         return worker_id + ":" + payload;
     });
+    handlers.register_handler("benchmark_delay", [worker_id](const std::string& payload) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        return worker_id + ":" + payload;
+    });
+    handlers.register_handler("cpu_bound", [worker_id](const std::string& payload) {
+        std::uint64_t value = 1469598103934665603ULL;
+        for (std::uint64_t iteration = 0; iteration < 200'000; ++iteration) {
+            value ^= (iteration + value) * 1099511628211ULL;
+            value = (value << 7) | (value >> 57);
+        }
+        return worker_id + ":" + payload + ":" + std::to_string(value);
+    });
     handlers.register_handler("uppercase", [worker_id](const std::string& payload) {
         std::string result = payload;
         for (char& ch : result) if (ch >= 'a' && ch <= 'z') ch = static_cast<char>(ch - 'a' + 'A');
@@ -110,7 +124,7 @@ int main(int argc, char** argv) {
     using AttemptKey = std::pair<std::uint64_t, std::uint64_t>;
     struct RunningAttempt { std::string session_id; std::uint32_t slot_id{}; };
     std::map<AttemptKey, RunningAttempt> running_attempts;
-    std::vector<execfabric::v1::ReportCompletionRequest> reports;
+    std::deque<execfabric::v1::ReportCompletionRequest> reports;
     bool acquisition_finished = false;
     std::atomic<bool> report_delivery_failed{};
 
@@ -265,36 +279,44 @@ int main(int argc, char** argv) {
                 if (reports.empty() && acquisition_finished) return;
                 report = reports.front();
             }
-            bool acknowledged = false;
+            enum class DeliveryState { waiting, acknowledged, rejected, exhausted };
+            auto delivery = DeliveryState::waiting;
             int retry = 0;
             int shutdown_attempts = 0;
             while (running.load() || shutdown_attempts < report_attempt_limit) {
                 const auto report_status = report_once(*stub, report);
-                if (report_status.ok()) { acknowledged = true; break; }
-                if (report_status.error_code() == grpc::StatusCode::FAILED_PRECONDITION ||
-                    report_status.error_code() == grpc::StatusCode::NOT_FOUND) {
+                const auto response = execfabric::classify_completion_report(
+                    report_status, report_status.ok());
+                if (response == execfabric::CompletionReportResponse::acknowledged) {
+                    delivery = DeliveryState::acknowledged;
+                    break;
+                }
+                if (response == execfabric::CompletionReportResponse::permanently_rejected) {
+                    delivery = DeliveryState::rejected;
                     log_event("completion_rejected", worker_id, report.session_id(), report.task_id(), report.attempt());
                     std::cerr << "Completion rejected: " << report_status.error_message() << '\n';
-                    std::lock_guard lock(mutex);
-                    reports.erase(reports.begin());
                     break;
                 }
                 retry = std::min(retry + 1, 20);
                 if (!running.load()) ++shutdown_attempts;
                 std::this_thread::sleep_for(std::chrono::milliseconds(100 * retry));
             }
-            if (acknowledged) {
-                std::lock_guard lock(mutex);
-                reports.erase(reports.begin());
-                continue;
+            if (delivery == DeliveryState::waiting) delivery = DeliveryState::exhausted;
+            if (delivery == DeliveryState::acknowledged)
+                log_event("completion_report_acknowledged", worker_id, report.session_id(), report.task_id(), report.attempt());
+            if (delivery == DeliveryState::exhausted) {
+                std::cerr << "Completion delivery exhausted bounded retry attempts for task "
+                          << report.task_id() << '\n';
+                log_event("completion_delivery_exhausted", worker_id, report.session_id(), report.task_id(), report.attempt());
+                report_delivery_failed = true;
             }
-            std::cerr << "Completion delivery exhausted bounded retry attempts for task "
-                      << report.task_id() << '\n';
-            log_event("completion_delivery_exhausted", worker_id, report.session_id(), report.task_id(), report.attempt());
-            report_delivery_failed = true;
             {
                 std::lock_guard lock(mutex);
-                reports.erase(reports.begin());
+                if (!execfabric::retire_front_completion_report_once(reports, report)) {
+                    std::cerr << "Completion report queue head changed unexpectedly for task "
+                              << report.task_id() << '\n';
+                    report_delivery_failed = true;
+                }
             }
         }
     });

@@ -112,6 +112,11 @@ def main():
     if recovered_task["worker"] == assigned["worker"]:
         raise RuntimeError(f"Task was not reassigned to the surviving worker: {recovered_task}")
     print(f"worker crash recovery passed: {recovered_task}", flush=True)
+    print("final coordinator metrics: " + cli("metrics"), flush=True)
+    logs = compose("logs", "--no-color", check=False).stdout
+    print("verified structured lifecycle logs begin", flush=True)
+    print(logs, end="" if logs.endswith("\n") else "\n", flush=True)
+    print("verified structured lifecycle logs end", flush=True)
     return 0
 
 

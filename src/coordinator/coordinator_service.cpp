@@ -397,8 +397,9 @@ grpc::Status CoordinatorService::ExpireLeases() {
     std::lock_guard lock(mutex_);
     if (!execute(database_, "BEGIN IMMEDIATE")) return database_error(database_);
     try {
+        const auto expiration_cutoff = clock_();
         Statement expired(database_, "SELECT id,session_id,attempt,attempt_limit FROM tasks WHERE state=2 AND lease_deadline_ms<=?");
-        sqlite3_bind_int64(expired.get(), 1, clock_());
+        sqlite3_bind_int64(expired.get(), 1, expiration_cutoff);
         std::vector<std::pair<std::string, std::uint32_t>> counts;
         std::vector<std::tuple<std::uint64_t, std::string, std::uint64_t, bool>> expired_attempts;
         int step{};
@@ -413,11 +414,12 @@ grpc::Status CoordinatorService::ExpireLeases() {
             else ++count->second;
         }
         if (step != SQLITE_DONE) throw std::runtime_error(sqlite3_errmsg(database_));
-        const auto expiration_time = clock_();
         Statement update(database_, "UPDATE tasks SET state=CASE WHEN attempt<attempt_limit THEN 1 ELSE 4 END,enqueue_seq=CASE WHEN attempt<attempt_limit THEN (SELECT COALESCE(MAX(enqueue_seq),0)+1 FROM tasks) ELSE enqueue_seq END,error=CASE WHEN attempt<attempt_limit THEN error ELSE 'attempt limit exhausted after lease expiry' END,worker_id=NULL,session_id=NULL,lease_deadline_ms=NULL,updated_ms=? WHERE state=2 AND lease_deadline_ms<=?");
-        sqlite3_bind_int64(update.get(), 1, expiration_time); sqlite3_bind_int64(update.get(), 2, expiration_time);
+        sqlite3_bind_int64(update.get(), 1, expiration_cutoff); sqlite3_bind_int64(update.get(), 2, expiration_cutoff);
         if (sqlite3_step(update.get()) != SQLITE_DONE) throw std::runtime_error(sqlite3_errmsg(database_));
         const auto expired_count = sqlite3_changes(database_);
+        if (expired_count != static_cast<int>(expired_attempts.size()))
+            throw std::runtime_error("lease expiration selection and update counts diverged");
         if (expired_count != 0) {
             Statement counter(database_, "UPDATE coordinator_counters SET value=value+? WHERE key='lease_expirations'");
             sqlite3_bind_int64(counter.get(), 1, expired_count);

@@ -48,5 +48,7 @@ jobs:
         run: docker compose version
       - name: Compose multi-process recovery smoke test
         run: python3 tests/docker_compose_smoke.py
+      - name: Persistent gRPC benchmark client smoke test
+        run: python3 benchmarks/run_grpc_benchmarks.py --task-counts 10 --workers 1 --capacities 1 --workloads benchmark_delay --trials 1 --output-dir /tmp/execfabric-grpc-benchmark-smoke
       - name: Run reproducible Compose benchmark matrix
         run: python3 benchmarks/run_compose_benchmarks.py --task-counts 10,25 --workers 1,2 --capacities 1,2 --trials 2

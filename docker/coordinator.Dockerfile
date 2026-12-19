@@ -9,7 +9,7 @@ RUN printf 'Toolchain compiler: ' && g++ -dumpfullversion -dumpversion && cmake 
 WORKDIR /src
 COPY . .
 RUN cmake -S . -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release -DEXECFABRIC_BUILD_TESTS=OFF \
-    && cmake --build /build --parallel 2 --target execfabric_coordinator_server execfabric_cli
+    && cmake --build /build --parallel 2 --target execfabric_coordinator_server execfabric_cli execfabric_grpc_benchmark
 
 ARG UBUNTU_IMAGE=ubuntu:22.04
 FROM ${UBUNTU_IMAGE} AS runtime
@@ -22,6 +22,7 @@ RUN apt-get update && apt-get install --yes --no-install-recommends \
     && chown execfabric:execfabric /var/lib/execfabric
 COPY --from=build /build/execfabric_coordinator_server /app/execfabric_coordinator_server
 COPY --from=build /build/execfabric_cli /app/execfabric_cli
+COPY --from=build /build/execfabric_grpc_benchmark /app/execfabric_grpc_benchmark
 USER 10001:10001
 WORKDIR /var/lib/execfabric
 ENTRYPOINT ["/app/execfabric_coordinator_server"]

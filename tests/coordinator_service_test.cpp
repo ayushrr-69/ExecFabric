@@ -452,6 +452,56 @@ TEST(CoordinatorServiceTest, LeaseExpiryEnforcesAttemptLimit) {
     ASSERT_TRUE(service.GetTask(nullptr, &query, &state).ok()); EXPECT_EQ(state.state(), v1::FAILED);
 }
 
+TEST(CoordinatorServiceTest, LeaseSweepUsesOneCutoffForSelectionUpdateAndAccounting) {
+    const auto path = temporary_database();
+    auto time = std::make_shared<std::atomic<std::int64_t>>(1000);
+    auto advancing = std::make_shared<std::atomic<bool>>(false);
+    CoordinatorService service(path, std::chrono::milliseconds(10), [time, advancing] {
+        if (advancing->load()) return time->fetch_add(1);
+        return time->load();
+    });
+
+    v1::RegisterWorkerRequest registration;
+    registration.set_worker_id("worker"); registration.set_capacity(1);
+    registration.set_process_instance_id("cutoff-process");
+    v1::RegisterWorkerResponse worker;
+    ASSERT_TRUE(service.RegisterWorker(nullptr, &registration, &worker).ok());
+    v1::SubmitTaskRequest submit; submit.set_handler_type("echo"); submit.set_attempt_limit(2);
+    v1::SubmitTaskResponse task;
+    ASSERT_TRUE(service.SubmitTask(nullptr, &submit, &task).ok());
+    v1::AcquireTaskRequest acquire;
+    acquire.set_session_id(worker.session_id()); acquire.set_request_id("cutoff-1");
+    acquire.set_slot_id(0); acquire.set_sequence(1);
+    v1::AcquireTaskResponse assignment;
+    ASSERT_TRUE(service.AcquireTask(nullptr, &acquire, &assignment).ok());
+    ASSERT_TRUE(assignment.has_task());
+    ASSERT_EQ(assignment.task_id(), task.task_id());
+
+    // The row is due at 1010. The former implementation selected at 1009,
+    // then updated at 1010, desynchronizing its rows, counters, and worker slots.
+    time->store(1009);
+    advancing->store(true);
+    ASSERT_TRUE(service.ExpireLeases().ok());
+    v1::GetTaskRequest query; query.set_task_id(task.task_id());
+    v1::GetTaskResponse state;
+    ASSERT_TRUE(service.GetTask(nullptr, &query, &state).ok());
+    EXPECT_EQ(state.state(), v1::ASSIGNED);
+    v1::GetMetricsRequest metrics_request; v1::GetMetricsResponse metrics;
+    ASSERT_TRUE(service.GetMetrics(nullptr, &metrics_request, &metrics).ok());
+    EXPECT_EQ(metrics.lease_expirations(), 0U);
+    EXPECT_EQ(metrics.worker_outstanding_assignments(), 1U);
+
+    ASSERT_TRUE(service.ExpireLeases().ok());
+    ASSERT_TRUE(service.GetTask(nullptr, &query, &state).ok());
+    EXPECT_EQ(state.state(), v1::QUEUED);
+    ASSERT_TRUE(service.GetMetrics(nullptr, &metrics_request, &metrics).ok());
+    EXPECT_EQ(metrics.lease_expirations(), 1U);
+    EXPECT_EQ(metrics.retries(), 0U);
+    EXPECT_EQ(metrics.assignment_attempts(), 1U);
+    EXPECT_EQ(metrics.worker_outstanding_assignments(), 0U);
+    std::filesystem::remove(path);
+}
+
 TEST(CoordinatorServiceTest, FailedDatabaseWriteDoesNotReportSubmissionSuccess) {
     const auto path = temporary_database();
     CoordinatorService service(path);

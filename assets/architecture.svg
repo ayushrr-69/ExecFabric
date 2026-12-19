@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="440" viewBox="0 0 1040 440" role="img" aria-labelledby="title desc">
+  <title id="title">ExecFabric high-level architecture</title>
+  <desc id="desc">Clients submit tasks to one coordinator. The coordinator stores task state in SQLite and assigns tasks to independent worker processes. Workers execute registered handlers in fixed-size local pools and report outcomes.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#475569"/></marker>
+    <style>.box{fill:#f8fafc;stroke:#334155;stroke-width:2;rx:12}.head{font:600 20px sans-serif;fill:#0f172a}.body{font:15px sans-serif;fill:#334155}.edge{stroke:#475569;stroke-width:2;fill:none;marker-end:url(#arrow)}.label{font:13px sans-serif;fill:#475569}</style>
+  </defs>
+  <rect width="1040" height="440" fill="#fff"/>
+  <rect class="box" x="36" y="155" width="190" height="125"/>
+  <text class="head" x="131" y="188" text-anchor="middle">Client</text>
+  <text class="body" x="131" y="220" text-anchor="middle">CLI or gRPC client</text>
+  <text class="body" x="131" y="244" text-anchor="middle">submit · status · metrics</text>
+  <rect class="box" x="332" y="104" width="300" height="230"/>
+  <text class="head" x="482" y="139" text-anchor="middle">Coordinator</text>
+  <text class="body" x="482" y="174" text-anchor="middle">Priority/FIFO scheduling</text>
+  <text class="body" x="482" y="199" text-anchor="middle">Atomic claims · leases · retries</text>
+  <text class="body" x="482" y="224" text-anchor="middle">Worker sessions · metrics</text>
+  <text class="body" x="482" y="249" text-anchor="middle">Single coordinator process</text>
+  <rect class="box" x="405" y="356" width="154" height="62"/>
+  <text class="head" x="482" y="382" text-anchor="middle" font-size="17">SQLite</text>
+  <text class="body" x="482" y="403" text-anchor="middle" font-size="13">durable task state</text>
+  <rect class="box" x="748" y="74" width="246" height="128"/>
+  <text class="head" x="871" y="108" text-anchor="middle">Worker A</text>
+  <text class="body" x="871" y="139" text-anchor="middle">pull · heartbeat · report</text>
+  <text class="body" x="871" y="165" text-anchor="middle">fixed-size LocalExecutor</text>
+  <rect class="box" x="748" y="244" width="246" height="128"/>
+  <text class="head" x="871" y="278" text-anchor="middle">Worker B · N</text>
+  <text class="body" x="871" y="309" text-anchor="middle">independent process</text>
+  <text class="body" x="871" y="335" text-anchor="middle">registered task handlers</text>
+  <path class="edge" d="M226 194 L326 194"/><text class="label" x="276" y="184" text-anchor="middle">unary RPC</text>
+  <path class="edge" d="M632 164 C682 164 690 138 742 138"/><text class="label" x="690" y="126" text-anchor="middle">pull / report</text>
+  <path class="edge" d="M632 263 C682 263 690 308 742 308"/><text class="label" x="690" y="292" text-anchor="middle">pull / report</text>
+  <path class="edge" d="M482 334 L482 350"/>
+</svg>
