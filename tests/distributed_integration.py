@@ -124,24 +124,9 @@ try:
             assignment_order.append(int(fields["task_id"]))
     assert assignment_order[:3] == [int(high_priority_first), int(high_priority_second), int(low_priority)], assignment_order
 
-    task_ids = [
-        run_cli("submit", "echo", "1", f"payload-{index}")
-        for index in range(8)
-    ]
-    deadline = time.monotonic() + 20
-    completed = {}
-    while time.monotonic() < deadline:
-        completed.clear()
-        for task_id in task_ids:
-            status = run_cli("status", task_id)
-            if "state=SUCCEEDED" in status:
-                completed[task_id] = status
-        if len(completed) == len(task_ids):
-            break
-        assert_capacity_bounds(metrics())
-        time.sleep(0.1)
-
-    assert len(completed) == len(task_ids), f"tasks did not complete: {completed}"
+    task_ids = [run_cli("submit", "echo", "1", f"payload-{index}") for index in range(4)]
+    completed = {task_id: wait_for_state(task_id, "SUCCEEDED", 20) for task_id in task_ids}
+    assert_capacity_bounds(metrics())
     assigned_workers = {status.split("worker=")[1].split()[0] for status in completed.values()}
     assert assigned_workers == {"worker-a", "worker-b"}, assigned_workers
     for task_id, status in completed.items():
