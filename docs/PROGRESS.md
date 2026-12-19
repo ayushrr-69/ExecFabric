@@ -19,10 +19,11 @@
 
 ### Verification
 
-- `cmake -S . -B build-m1 -G "MinGW Makefiles" -DEXECFABRIC_BUILD_TESTS=OFF` — blocked during CMake compiler detection. The installed `C:/MinGW/bin/c++.exe` could not compile CMake's probe program and the make invocation returned an unknown error.
-- The earlier foundation-only CMake build succeeded, but it did not compile this milestone's C++ sources.
-- GoogleTest and CTest have not run because the available C++ toolchain is unusable. WSL reports `Wsl/E_ACCESSDENIED`.
-- ThreadSanitizer has not run. No benchmark or performance claim is included.
+- Exact MinGW cause: the installed compiler identifies as GNU 6.3.0 (2016). An elevated configure, `cmake -S . -B build-m1-elevated -G "MinGW Makefiles" -DEXECFABRIC_BUILD_TESTS=OFF`, detected the compiler and ABI, then failed in CMake's `FindThreads` probe: target `cmTC_88e95` requires CXX20, but GNU 6.3.0 does not support that dialect. This compiler is too old for the project's required C++20. The earlier sandboxed configure also could not launch `mingw32-make` and reported `unknown error`; running outside the sandbox exposed the definitive compiler-version failure.
+- WSL diagnosis: `wsl --status` returned `Wsl/E_ACCESSDENIED` in the sandbox. The same query outside the sandbox succeeded and identified Ubuntu 22.04, so that denial is due to sandbox permissions. Inside WSL, `g++` and `cmake` are absent. Attempting to start WSL as root to install packages returned `Wsl/E_ACCESSDENIED`, so no local toolchain installation was possible.
+- GoogleTest and CTest have not run. CMake cannot configure the C++ project with the installed MinGW compiler, and WSL lacks compiler and CMake packages.
+- ThreadSanitizer has not run locally. No benchmark or performance claim is included.
+- Added `.github/workflows/ci.yml` with separate Ubuntu 22.04 jobs for configure/build/CTest and ThreadSanitizer configure/build/CTest. These results remain pending until GitHub Actions executes the pushed workflow.
 
 ### Known issues and next steps
 
