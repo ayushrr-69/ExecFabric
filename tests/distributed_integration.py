@@ -44,6 +44,31 @@ try:
     assert assigned_workers == {"worker-a", "worker-b"}, assigned_workers
     for task_id, status in completed.items():
         assert f"result=" in status and "payload-" in status, (task_id, status)
+
+    shutdown_task = run_cli("submit", "echo", "1", "shutdown-drain")
+    shutdown_deadline = time.monotonic() + 5
+    assigned_status = ""
+    while time.monotonic() < shutdown_deadline:
+        assigned_status = run_cli("status", shutdown_task)
+        if "state=ASSIGNED" in assigned_status:
+            break
+        time.sleep(0.05)
+    assert "state=ASSIGNED" in assigned_status, assigned_status
+    assigned_worker = assigned_status.split("worker=")[1].split()[0]
+    worker_process = next(
+        process for process in workers
+        if process.args[2] == assigned_worker
+    )
+    worker_process.terminate()
+    worker_process.wait(timeout=8)
+
+    shutdown_deadline = time.monotonic() + 5
+    while time.monotonic() < shutdown_deadline:
+        shutdown_status = run_cli("status", shutdown_task)
+        if "state=SUCCEEDED" in shutdown_status:
+            break
+        time.sleep(0.05)
+    assert "state=SUCCEEDED" in shutdown_status, shutdown_status
 finally:
     for process in reversed(processes):
         process.terminate()
