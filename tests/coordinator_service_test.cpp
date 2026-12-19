@@ -329,6 +329,13 @@ TEST(CoordinatorServiceTest, RestartedAttemptCannotBeOverwrittenByPreRestartComp
         v1::RegisterWorkerRequest registration;
         registration.set_worker_id("new-worker"); registration.set_capacity(1); registration.set_process_instance_id("new-process");
         v1::RegisterWorkerResponse worker; ASSERT_TRUE(after_restart.RegisterWorker(nullptr, &registration, &worker).ok());
+        EXPECT_NE(worker.session_id(), stale_report.session_id());
+        v1::AcquireTaskRequest old_session_acquire;
+        old_session_acquire.set_session_id(stale_report.session_id()); old_session_acquire.set_request_id("old-session");
+        old_session_acquire.set_sequence(1);
+        v1::AcquireTaskResponse old_session_response;
+        EXPECT_EQ(after_restart.AcquireTask(nullptr, &old_session_acquire, &old_session_response).error_code(),
+                  grpc::StatusCode::UNAUTHENTICATED);
         v1::AcquireTaskRequest acquire; acquire.set_session_id(worker.session_id()); acquire.set_request_id("post-restart"); acquire.set_sequence(1);
         v1::AcquireTaskResponse assignment; ASSERT_TRUE(after_restart.AcquireTask(nullptr, &acquire, &assignment).ok());
         ASSERT_TRUE(assignment.has_task()); EXPECT_EQ(assignment.task_id(), task_id); EXPECT_EQ(assignment.attempt(), 2);

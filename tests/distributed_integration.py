@@ -71,6 +71,7 @@ try:
             break
         time.sleep(0.05)
     assert "state=ASSIGNED" in outage_status, outage_status
+    time.sleep(0.4)  # Let the worker accept the assignment and enter slow_echo.
     coordinator.terminate()
     coordinator.wait(timeout=5)
     time.sleep(2.0)  # slow_echo has finished; the worker cannot report its result.

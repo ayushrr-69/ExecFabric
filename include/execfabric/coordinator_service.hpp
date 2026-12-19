@@ -53,6 +53,7 @@ private:
 
     std::mutex mutex_;
     std::uint64_t next_session_id_{1};
+    std::uint64_t coordinator_epoch_{};
     sqlite3* database_{};
     std::chrono::milliseconds lease_duration_;
     std::unordered_map<std::string, WorkerRecord> workers_;

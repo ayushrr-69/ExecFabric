@@ -61,6 +61,8 @@ CoordinatorService::CoordinatorService(const std::string& database_path,
         "lease_deadline_ms INTEGER,created_ms INTEGER NOT NULL,updated_ms INTEGER NOT NULL,"
         "result TEXT NOT NULL DEFAULT '',error TEXT NOT NULL DEFAULT '',"
         "receipt_session TEXT,receipt_attempt INTEGER,receipt_succeeded INTEGER,receipt_result TEXT,receipt_error TEXT);"
+        "CREATE TABLE IF NOT EXISTS coordinator_meta(key TEXT PRIMARY KEY,value INTEGER NOT NULL);"
+        "INSERT OR IGNORE INTO coordinator_meta(key,value) VALUES('epoch',0);"
         "CREATE TABLE IF NOT EXISTS completion_receipts("
         "task_id INTEGER NOT NULL,session_id TEXT NOT NULL,attempt INTEGER NOT NULL,succeeded INTEGER NOT NULL,"
         "result TEXT NOT NULL,error TEXT NOT NULL,PRIMARY KEY(task_id,session_id,attempt));"
@@ -72,14 +74,23 @@ CoordinatorService::CoordinatorService(const std::string& database_path,
         database_ = nullptr;
         throw std::runtime_error(message);
     }
-    const char* recover =
-        "UPDATE tasks SET state=CASE WHEN attempt<attempt_limit THEN 1 ELSE 4 END,"
-        "error=CASE WHEN attempt<attempt_limit THEN error ELSE 'attempt limit exhausted during coordinator restart' END,"
-        "worker_id=NULL,session_id=NULL,lease_deadline_ms=NULL,updated_ms=strftime('%s','now')*1000 "
-        "WHERE state=2";
-    if (!execute(database_, recover) || !execute(database_, "COMMIT")) {
+    try {
+        const char* recover =
+            "UPDATE tasks SET state=CASE WHEN attempt<attempt_limit THEN 1 ELSE 4 END,"
+            "error=CASE WHEN attempt<attempt_limit THEN error ELSE 'attempt limit exhausted during coordinator restart' END,"
+            "worker_id=NULL,session_id=NULL,lease_deadline_ms=NULL,updated_ms=strftime('%s','now')*1000 "
+            "WHERE state=2";
+        if (!execute(database_, recover)) throw std::runtime_error(sqlite3_errmsg(database_));
+        if (!execute(database_, "UPDATE coordinator_meta SET value=value+1 WHERE key='epoch'"))
+            throw std::runtime_error(sqlite3_errmsg(database_));
+        Statement epoch(database_, "SELECT value FROM coordinator_meta WHERE key='epoch'");
+        if (sqlite3_step(epoch.get()) != SQLITE_ROW) throw std::runtime_error(sqlite3_errmsg(database_));
+        coordinator_epoch_ = static_cast<std::uint64_t>(sqlite3_column_int64(epoch.get(), 0));
+        sqlite3_reset(epoch.get());
+        if (!execute(database_, "COMMIT")) throw std::runtime_error(sqlite3_errmsg(database_));
+    } catch (const std::exception& error) {
         execute(database_, "ROLLBACK");
-        const std::string message = sqlite3_errmsg(database_);
+        const std::string message = error.what();
         sqlite3_close(database_);
         database_ = nullptr;
         throw std::runtime_error(message);
@@ -156,7 +167,7 @@ grpc::Status CoordinatorService::RegisterWorker(grpc::ServerContext*, const v1::
         if (worker != workers_.end()) workers_.erase(worker);
         process_sessions_.erase(existing);
     }
-    const auto session = "session-" + std::to_string(next_session_id_++);
+    const auto session = "session-" + std::to_string(coordinator_epoch_) + "-" + std::to_string(next_session_id_++);
     workers_.emplace(session, WorkerRecord{request->worker_id(), request->capacity(), 0,
         std::chrono::steady_clock::now(), {}});
     process_sessions_.emplace(request->process_instance_id(), session);
