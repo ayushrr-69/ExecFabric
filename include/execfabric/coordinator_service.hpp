@@ -37,10 +37,17 @@ private:
         bool completion_succeeded{};
     };
     struct WorkerRecord {
+        struct SlotRecord {
+            std::uint64_t next_sequence{1};
+            std::string pending_request_id;
+            v1::AcquireTaskResponse pending_response;
+            std::string last_ack_request_id;
+            std::uint64_t last_ack_sequence{};
+        };
         std::string worker_id;
         std::uint32_t capacity{};
         std::uint32_t outstanding{};
-        std::unordered_map<std::string, v1::AcquireTaskResponse> requests;
+        std::unordered_map<std::uint32_t, SlotRecord> slots;
     };
 
     std::mutex mutex_;

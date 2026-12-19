@@ -65,15 +65,32 @@ grpc::Status CoordinatorService::AcknowledgeAcquisition(
     std::lock_guard lock(mutex_);
     const auto worker = workers_.find(request->session_id());
     if (worker == workers_.end()) return {grpc::StatusCode::UNAUTHENTICATED, "unknown worker session"};
-    worker->second.requests.erase(request->request_id());
+    const auto slot = worker->second.slots.find(request->slot_id());
+    if (slot == worker->second.slots.end()) return {grpc::StatusCode::NOT_FOUND, "unknown acquisition slot"};
+    auto& state = slot->second;
+    if (state.last_ack_sequence == request->sequence() &&
+        state.last_ack_request_id == request->request_id()) {
+        response->set_acknowledged(true);
+        response->set_duplicate(true);
+        return grpc::Status::OK;
+    }
+    if (state.pending_request_id != request->request_id() ||
+        state.next_sequence != request->sequence()) {
+        return {grpc::StatusCode::NOT_FOUND, "unknown acquisition request"};
+    }
+    state.last_ack_request_id = state.pending_request_id;
+    state.last_ack_sequence = state.next_sequence;
+    state.pending_request_id.clear();
+    state.pending_response.Clear();
+    ++state.next_sequence;
     response->set_acknowledged(true);
     return grpc::Status::OK;
 }
 
 grpc::Status CoordinatorService::AcquireTask(grpc::ServerContext*, const v1::AcquireTaskRequest* request,
                                               v1::AcquireTaskResponse* response) {
-    if (request->request_id().empty()) {
-        return {grpc::StatusCode::INVALID_ARGUMENT, "request ID is required"};
+    if (request->request_id().empty() || request->sequence() == 0) {
+        return {grpc::StatusCode::INVALID_ARGUMENT, "request ID and positive sequence are required"};
     }
     std::lock_guard lock(mutex_);
     const auto worker_it = workers_.find(request->session_id());
@@ -81,8 +98,20 @@ grpc::Status CoordinatorService::AcquireTask(grpc::ServerContext*, const v1::Acq
         return {grpc::StatusCode::UNAUTHENTICATED, "unknown worker session"};
     }
     auto& worker = worker_it->second;
-    if (const auto prior = worker.requests.find(request->request_id()); prior != worker.requests.end()) {
-        *response = prior->second;
+    if (request->slot_id() >= worker.capacity) {
+        return {grpc::StatusCode::INVALID_ARGUMENT, "slot ID exceeds registered capacity"};
+    }
+    auto& slot = worker.slots[request->slot_id()];
+    if (request->sequence() < slot.next_sequence) {
+        response->Clear();
+        return grpc::Status::OK;
+    }
+    if (request->sequence() != slot.next_sequence)
+        return {grpc::StatusCode::FAILED_PRECONDITION, "acquisition sequence is out of order"};
+    if (!slot.pending_request_id.empty()) {
+        if (slot.pending_request_id != request->request_id())
+            return {grpc::StatusCode::FAILED_PRECONDITION, "slot already has an unresolved acquisition"};
+        *response = slot.pending_response;
         return grpc::Status::OK;
     }
     if (worker.outstanding >= worker.capacity) {
@@ -97,7 +126,8 @@ grpc::Status CoordinatorService::AcquireTask(grpc::ServerContext*, const v1::Acq
         }
     }
     if (ready == ready_.end()) {
-        worker.requests.emplace(request->request_id(), v1::AcquireTaskResponse{});
+        slot.pending_request_id = request->request_id();
+        slot.pending_response.Clear();
         return grpc::Status::OK;
     }
     const auto task_id = *ready;
@@ -114,7 +144,8 @@ grpc::Status CoordinatorService::AcquireTask(grpc::ServerContext*, const v1::Acq
     response->set_handler_type(task.request.handler_type());
     response->set_payload(task.request.payload());
     response->set_attempt(task.attempt);
-    worker.requests.emplace(request->request_id(), *response);
+    slot.pending_request_id = request->request_id();
+    slot.pending_response = *response;
     return grpc::Status::OK;
 }
 

@@ -56,9 +56,14 @@ int main(int argc, char** argv) {
     registration.set_capacity(static_cast<std::uint32_t>(capacity));
     registration.set_process_instance_id(instance_id);
     execfabric::v1::RegisterWorkerResponse registered;
-    grpc::ClientContext register_context;
-    register_context.set_deadline(Clock::now() + std::chrono::seconds(3));
-    auto status = stub->RegisterWorker(&register_context, registration, &registered);
+    grpc::Status status;
+    for (int retry = 0; retry < report_attempt_limit; ++retry) {
+        grpc::ClientContext register_context;
+        register_context.set_deadline(Clock::now() + std::chrono::seconds(2));
+        status = stub->RegisterWorker(&register_context, registration, &registered);
+        if (status.ok()) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(100 * (retry + 1)));
+    }
     if (!status.ok()) {
         std::cerr << "Worker registration failed: " << status.error_message() << '\n';
         return 1;
@@ -85,6 +90,7 @@ int main(int argc, char** argv) {
     std::map<std::uint64_t, std::uint64_t> attempts;
     std::vector<execfabric::v1::ReportCompletionRequest> reports;
     bool acquisition_finished = false;
+    std::atomic<bool> report_delivery_failed{};
 
     execfabric::LocalExecutor executor(capacity, handlers, [&](execfabric::TaskOutcome outcome) {
         execfabric::v1::ReportCompletionRequest report;
@@ -112,6 +118,8 @@ int main(int argc, char** argv) {
                 execfabric::v1::AcquireTaskRequest request;
                 request.set_session_id(session_id);
                 request.set_request_id(request_id);
+                request.set_slot_id(static_cast<std::uint32_t>(slot));
+                request.set_sequence(sequence);
                 execfabric::v1::AcquireTaskResponse assignment;
                 grpc::ClientContext context;
                 context.set_deadline(Clock::now() + std::chrono::seconds(2));
@@ -125,7 +133,6 @@ int main(int argc, char** argv) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(150));
                     continue;
                 }
-                ++sequence;
                 if (assignment.has_task()) {
                     {
                         std::lock_guard lock(mutex);
@@ -140,6 +147,8 @@ int main(int argc, char** argv) {
                 execfabric::v1::AcknowledgeAcquisitionRequest ack;
                 ack.set_session_id(session_id);
                 ack.set_request_id(request_id);
+                ack.set_slot_id(static_cast<std::uint32_t>(slot));
+                ack.set_sequence(sequence);
                 int ack_retries = 0;
                 bool acked = false;
                 while (running.load() || ack_retries < report_attempt_limit) {
@@ -152,6 +161,7 @@ int main(int argc, char** argv) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(100));
                 }
                 if (!acked) return;
+                ++sequence;
                 if (!assignment.has_task()) std::this_thread::sleep_for(std::chrono::milliseconds(100));
             }
         });
@@ -189,6 +199,7 @@ int main(int argc, char** argv) {
             }
             std::cerr << "Completion delivery exhausted bounded retry attempts for task "
                       << report.task_id() << '\n';
+            report_delivery_failed = true;
             {
                 std::lock_guard lock(mutex);
                 reports.erase(reports.begin());
@@ -205,5 +216,5 @@ int main(int argc, char** argv) {
     }
     changed.notify_all();
     reporter.join();
-    return 0;
+    return report_delivery_failed.load() ? 1 : 0;
 }

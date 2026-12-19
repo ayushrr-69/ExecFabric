@@ -33,6 +33,8 @@ TEST(CoordinatorServiceTest, ConcurrentClaimsAreUniqueAndRespectWorkerCapacity) 
             v1::AcquireTaskRequest request;
             request.set_session_id(registered.session_id());
             request.set_request_id("claim-" + std::to_string(index));
+            request.set_slot_id(static_cast<std::uint32_t>(index));
+            request.set_sequence(1);
             statuses[index] = service.AcquireTask(nullptr, &request, &assignments[index]);
         });
     }
@@ -66,6 +68,8 @@ TEST(CoordinatorServiceTest, CompletionIsIdempotentAndStaleReportIsRejected) {
     v1::AcquireTaskRequest acquire;
     acquire.set_session_id(registered.session_id());
     acquire.set_request_id("one");
+    acquire.set_slot_id(0);
+    acquire.set_sequence(1);
     v1::AcquireTaskResponse assignment;
     ASSERT_TRUE(service.AcquireTask(nullptr, &acquire, &assignment).ok());
 
@@ -113,10 +117,14 @@ TEST(CoordinatorServiceTest, RepeatedAcquireRequestReplaysSameAssignment) {
     submit.set_handler_type("echo");
     v1::SubmitTaskResponse submitted;
     ASSERT_TRUE(service.SubmitTask(nullptr, &submit, &submitted).ok());
+    v1::SubmitTaskResponse second_submitted;
+    ASSERT_TRUE(service.SubmitTask(nullptr, &submit, &second_submitted).ok());
 
     v1::AcquireTaskRequest request;
     request.set_session_id(registered.session_id());
     request.set_request_id("stable-request");
+    request.set_slot_id(0);
+    request.set_sequence(1);
     v1::AcquireTaskResponse first;
     ASSERT_TRUE(service.AcquireTask(nullptr, &request, &first).ok());
     v1::AcquireTaskResponse retry;
@@ -128,17 +136,41 @@ TEST(CoordinatorServiceTest, RepeatedAcquireRequestReplaysSameAssignment) {
     v1::AcknowledgeAcquisitionRequest ack;
     ack.set_session_id(registered.session_id());
     ack.set_request_id("stable-request");
+    ack.set_slot_id(0);
+    ack.set_sequence(1);
     v1::AcknowledgeAcquisitionResponse ack_response;
     ASSERT_TRUE(service.AcknowledgeAcquisition(nullptr, &ack, &ack_response).ok());
     EXPECT_TRUE(ack_response.acknowledged());
+    EXPECT_FALSE(ack_response.duplicate());
+
+    v1::AcquireTaskResponse late_retry;
+    ASSERT_TRUE(service.AcquireTask(nullptr, &request, &late_retry).ok());
+    EXPECT_FALSE(late_retry.has_task());
+
+    v1::AcknowledgeAcquisitionRequest unknown_ack;
+    unknown_ack.set_session_id(registered.session_id());
+    unknown_ack.set_request_id("unknown");
+    unknown_ack.set_slot_id(0);
+    unknown_ack.set_sequence(9);
+    v1::AcknowledgeAcquisitionResponse unknown_response;
+    EXPECT_EQ(service.AcknowledgeAcquisition(nullptr, &unknown_ack, &unknown_response).error_code(),
+              grpc::StatusCode::NOT_FOUND);
     EXPECT_TRUE(service.AcknowledgeAcquisition(nullptr, &ack, &ack_response).ok());
+    EXPECT_TRUE(ack_response.duplicate());
 
     v1::AcquireTaskRequest new_request;
     new_request.set_session_id(registered.session_id());
     new_request.set_request_id("next-request");
+    new_request.set_slot_id(0);
+    new_request.set_sequence(2);
     v1::AcquireTaskResponse blocked;
     EXPECT_EQ(service.AcquireTask(nullptr, &new_request, &blocked).error_code(),
               grpc::StatusCode::RESOURCE_EXHAUSTED);
+    v1::GetTaskRequest queued_query;
+    queued_query.set_task_id(second_submitted.task_id());
+    v1::GetTaskResponse queued_state;
+    ASSERT_TRUE(service.GetTask(nullptr, &queued_query, &queued_state).ok());
+    EXPECT_EQ(queued_state.state(), v1::QUEUED);
 }
 
 TEST(CoordinatorServiceTest, WorkerRegistrationIsIdempotentForProcessInstance) {

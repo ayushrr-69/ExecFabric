@@ -8,11 +8,11 @@ The CLI submits and inspects tasks over unary gRPC. One coordinator process owns
 
 The coordinator validates submission and assigns monotonically increasing in-memory task IDs. Under one mutex, acquisition checks session and capacity, replays a cached response for an existing request ID, or assigns the next highest priority task and increments outstanding capacity. Equal priorities retain insertion order. The mutex is released before gRPC sends its response. Completion reports must match the assigned worker session and attempt. An exact duplicate completion is acknowledged without applying another transition. Conflicting duplicate and stale reports are rejected.
 
-Each worker registers a process identity and fixed capacity, then pulls work and submits assignments to LocalExecutor. Registration retries with the same process instance ID return the same session. An acquisition uses a stable request ID until a definitive response arrives. If the RPC deadline expires or the connection is unavailable, the worker retries the same ID so the coordinator can replay the original grant. After receiving the response and accepting any assigned task locally, the worker acknowledges the request. Acknowledgment removes its replay record. Until acknowledgment, the request remains cached, preventing a retry from taking another task. Each acquisition slot waits for its own acknowledgment before creating its next request, bounding replay entries to active slot requests plus acknowledgments in flight.
+Each worker registers a process identity and fixed capacity, then pulls work and submits assignments to LocalExecutor. Registration retries with the same process instance ID return the same session. Each worker slot advances a monotonically increasing acquisition sequence only after acknowledgment. The coordinator retains one pending response and the latest acknowledged request ID per slot. An ambiguous RPC retry with the same slot, sequence, and request ID replays the pending response. Acknowledgment clears that response and advances the slot sequence. Repeated acknowledged acquisitions return an empty response and cannot allocate another task. Duplicate acknowledgment of the latest request is accepted as a no-op. Unknown acknowledgment IDs return NOT_FOUND. This bounds replay state per worker by its configured slot count.
 
 Completion callbacks capture the assigned attempt and add a complete immutable report to a worker queue. A separate reporter retries transient errors using the identical session, task ID, attempt, and outcome, independently from acquisition threads. While running, transient failures remain queued and retry with capped delay. During graceful shutdown, the worker stops new acquisitions, lets outstanding acquire calls finish their bounded RPC deadlines, drains LocalExecutor, then gives each pending report up to six attempts with two-second RPC deadlines and increasing short delays. Reports still unacknowledged after that bound are logged and dropped as the process exits.
 
-The worker currently reports attempt 1 because this milestone never reassigns tasks. If a worker disappears while holding an assignment, that task remains assigned until the coordinator restarts. Worker sessions and assignments are not reclaimed automatically. All coordinator task and session state disappears on restart.
+The coordinator increments and returns an assignment attempt number, and the worker carries that exact value through execution into completion reporting. Since this milestone never reassigns tasks, the value is currently 1 for each task. If a worker disappears while holding an assignment, that task remains assigned until the coordinator restarts. Worker sessions and assignments are not reclaimed automatically. All coordinator task and session state disappears on restart.
 
 ## Local executor implementation
 
@@ -28,13 +28,14 @@ SQLite is the distributed ready queue and source of truth. The local executor us
 
 | From | To | Condition |
 | --- | --- | --- |
-| New | `QUEUED` | A valid submission commits. |
-| `QUEUED` | `LEASED` | A pull atomically records a worker session, new attempt number, and lease deadline. The grant consumes an attempt. |
-| `LEASED` | `SUCCEEDED` | The active, unexpired attempt reports success and its result commits. |
-| `LEASED` | `QUEUED` | The lease expires or the attempt reports a retryable failure with attempts remaining. |
-| `LEASED` | `FAILED` | The handler reports permanent failure or recovery exhausts the attempt budget. |
+| New | `QUEUED` | A valid submission enters coordinator memory. |
+| `QUEUED` | `ASSIGNED` | A worker slot atomically claims the task. The coordinator records session and attempt. |
+| `ASSIGNED` | `SUCCEEDED` | The matching session and attempt report success. |
+| `ASSIGNED` | `FAILED` | The matching session and attempt report handler failure. |
 
-Terminal states remain stable. Retain the latest accepted completion receipt so a duplicate report can be acknowledged while that receipt is available. Validate session, attempt number, and expiration before accepting a new result. A stale report leaves the task unchanged.
+Lease expiry, reassignment, retry transitions, and durable commit guarantees are planned future behavior and are not implemented in this milestone.
+
+Terminal states remain stable. The in-memory record retains the accepted outcome for exact duplicate acknowledgment. Validate session and attempt number before accepting a new result. A stale report leaves task state unchanged.
 
 ## RPC contract
 
