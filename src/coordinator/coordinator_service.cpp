@@ -38,13 +38,35 @@ grpc::Status CoordinatorService::GetTask(grpc::ServerContext*, const v1::GetTask
 
 grpc::Status CoordinatorService::RegisterWorker(grpc::ServerContext*, const v1::RegisterWorkerRequest* request,
                                                  v1::RegisterWorkerResponse* response) {
-    if (request->worker_id().empty() || request->capacity() == 0 || request->capacity() > 256) {
-        return {grpc::StatusCode::INVALID_ARGUMENT, "worker ID and capacity 1..256 are required"};
+    if (request->worker_id().empty() || request->capacity() == 0 || request->capacity() > 256 ||
+        request->process_instance_id().empty()) {
+        return {grpc::StatusCode::INVALID_ARGUMENT, "worker ID, process instance ID, and capacity 1..256 are required"};
     }
     std::lock_guard lock(mutex_);
+    if (const auto existing = process_sessions_.find(request->process_instance_id());
+        existing != process_sessions_.end()) {
+        const auto& worker = workers_.at(existing->second);
+        if (worker.worker_id != request->worker_id() || worker.capacity != request->capacity()) {
+            return {grpc::StatusCode::ALREADY_EXISTS, "process instance was registered with different settings"};
+        }
+        response->set_session_id(existing->second);
+        return grpc::Status::OK;
+    }
     const auto session = "session-" + std::to_string(next_session_id_++);
-    workers_.emplace(session, WorkerRecord{request->worker_id(), request->capacity()});
+    workers_.emplace(session, WorkerRecord{request->worker_id(), request->capacity(), 0, {}});
+    process_sessions_.emplace(request->process_instance_id(), session);
     response->set_session_id(session);
+    return grpc::Status::OK;
+}
+
+grpc::Status CoordinatorService::AcknowledgeAcquisition(
+    grpc::ServerContext*, const v1::AcknowledgeAcquisitionRequest* request,
+    v1::AcknowledgeAcquisitionResponse* response) {
+    std::lock_guard lock(mutex_);
+    const auto worker = workers_.find(request->session_id());
+    if (worker == workers_.end()) return {grpc::StatusCode::UNAUTHENTICATED, "unknown worker session"};
+    worker->second.requests.erase(request->request_id());
+    response->set_acknowledged(true);
     return grpc::Status::OK;
 }
 

@@ -20,6 +20,8 @@ public:
                                 v1::RegisterWorkerResponse*) override;
     grpc::Status AcquireTask(grpc::ServerContext*, const v1::AcquireTaskRequest*,
                              v1::AcquireTaskResponse*) override;
+    grpc::Status AcknowledgeAcquisition(grpc::ServerContext*, const v1::AcknowledgeAcquisitionRequest*,
+                                        v1::AcknowledgeAcquisitionResponse*) override;
     grpc::Status ReportCompletion(grpc::ServerContext*, const v1::ReportCompletionRequest*,
                                   v1::ReportCompletionResponse*) override;
 
@@ -47,6 +49,7 @@ private:
     std::vector<std::uint64_t> ready_;
     std::unordered_map<std::uint64_t, TaskRecord> tasks_;
     std::unordered_map<std::string, WorkerRecord> workers_;
+    std::unordered_map<std::string, std::string> process_sessions_;
 };
 
 }  // namespace execfabric

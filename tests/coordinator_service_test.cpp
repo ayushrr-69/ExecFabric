@@ -13,6 +13,7 @@ TEST(CoordinatorServiceTest, ConcurrentClaimsAreUniqueAndRespectWorkerCapacity) 
     v1::RegisterWorkerRequest registration;
     registration.set_worker_id("worker");
     registration.set_capacity(2);
+    registration.set_process_instance_id("worker-process");
     v1::RegisterWorkerResponse registered;
     ASSERT_TRUE(service.RegisterWorker(nullptr, &registration, &registered).ok());
 
@@ -54,6 +55,7 @@ TEST(CoordinatorServiceTest, CompletionIsIdempotentAndStaleReportIsRejected) {
     v1::RegisterWorkerRequest registration;
     registration.set_worker_id("worker");
     registration.set_capacity(1);
+    registration.set_process_instance_id("worker-process");
     v1::RegisterWorkerResponse registered;
     ASSERT_TRUE(service.RegisterWorker(nullptr, &registration, &registered).ok());
 
@@ -93,6 +95,10 @@ TEST(CoordinatorServiceTest, CompletionIsIdempotentAndStaleReportIsRejected) {
     ASSERT_TRUE(service.GetTask(nullptr, &query, &state).ok());
     EXPECT_EQ(state.state(), v1::SUCCEEDED);
     EXPECT_EQ(state.result(), "result");
+    completion.set_attempt(completion.attempt() + 1);
+    v1::ReportCompletionResponse stale_attempt;
+    EXPECT_EQ(service.ReportCompletion(nullptr, &completion, &stale_attempt).error_code(),
+              grpc::StatusCode::FAILED_PRECONDITION);
 }
 
 TEST(CoordinatorServiceTest, RepeatedAcquireRequestReplaysSameAssignment) {
@@ -100,6 +106,7 @@ TEST(CoordinatorServiceTest, RepeatedAcquireRequestReplaysSameAssignment) {
     v1::RegisterWorkerRequest registration;
     registration.set_worker_id("worker");
     registration.set_capacity(1);
+    registration.set_process_instance_id("worker-process");
     v1::RegisterWorkerResponse registered;
     ASSERT_TRUE(service.RegisterWorker(nullptr, &registration, &registered).ok());
     v1::SubmitTaskRequest submit;
@@ -117,6 +124,38 @@ TEST(CoordinatorServiceTest, RepeatedAcquireRequestReplaysSameAssignment) {
     EXPECT_TRUE(first.has_task());
     EXPECT_EQ(first.task_id(), retry.task_id());
     EXPECT_EQ(first.attempt(), retry.attempt());
+
+    v1::AcknowledgeAcquisitionRequest ack;
+    ack.set_session_id(registered.session_id());
+    ack.set_request_id("stable-request");
+    v1::AcknowledgeAcquisitionResponse ack_response;
+    ASSERT_TRUE(service.AcknowledgeAcquisition(nullptr, &ack, &ack_response).ok());
+    EXPECT_TRUE(ack_response.acknowledged());
+    EXPECT_TRUE(service.AcknowledgeAcquisition(nullptr, &ack, &ack_response).ok());
+
+    v1::AcquireTaskRequest new_request;
+    new_request.set_session_id(registered.session_id());
+    new_request.set_request_id("next-request");
+    v1::AcquireTaskResponse blocked;
+    EXPECT_EQ(service.AcquireTask(nullptr, &new_request, &blocked).error_code(),
+              grpc::StatusCode::RESOURCE_EXHAUSTED);
+}
+
+TEST(CoordinatorServiceTest, WorkerRegistrationIsIdempotentForProcessInstance) {
+    CoordinatorService service;
+    v1::RegisterWorkerRequest request;
+    request.set_worker_id("worker");
+    request.set_capacity(2);
+    request.set_process_instance_id("stable-process");
+    v1::RegisterWorkerResponse first;
+    ASSERT_TRUE(service.RegisterWorker(nullptr, &request, &first).ok());
+    v1::RegisterWorkerResponse retry;
+    ASSERT_TRUE(service.RegisterWorker(nullptr, &request, &retry).ok());
+    EXPECT_EQ(first.session_id(), retry.session_id());
+    request.set_capacity(3);
+    v1::RegisterWorkerResponse mismatch;
+    EXPECT_EQ(service.RegisterWorker(nullptr, &request, &mismatch).error_code(),
+              grpc::StatusCode::ALREADY_EXISTS);
 }
 
 }  // namespace execfabric

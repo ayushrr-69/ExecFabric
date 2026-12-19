@@ -66,6 +66,14 @@ The original milestone review approved commit `f87df84690a224668a132b406016d4cf7
 - CI run: https://github.com/ayushrr-69/ExecFabric/actions/runs/50464319925
 - Local Windows compilation remains unavailable because MinGW is GCC 6.3.0. WSL package installation remains blocked. Hosted Ubuntu CI provides the recorded compilation and runtime verification.
 
+## Milestone 2 reliability review patch in progress
+
+- Acquisition replay entries now have an explicit acknowledgment RPC. Worker slots keep their request ID through ambiguous acquire outcomes and do not advance to a new request until the response is acknowledged.
+- Worker registration uses a stable per-process instance ID and returns the same session for identical retries. Conflicting settings for the same instance are rejected.
+- Worker completion records preserve attempt identity and are queued independently from acquisition. Transient report failures are retried with the original protobuf request. Shutdown drains assigned local work and uses a six-attempt bounded report delivery policy.
+- ThreadSanitizer flags now cover the coordinator service/server, worker, and CLI application targets as well as local executor and tests.
+- Final regular and sanitizer CI verification is pending.
+
 ### Known limitations
 
 - All coordinator task/session/assignment state is lost on process restart. Worker loss can leave tasks assigned indefinitely.

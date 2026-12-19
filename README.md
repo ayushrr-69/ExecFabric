@@ -36,4 +36,4 @@ The coordinator and workers are independent processes. Coordinator state is in m
 ./build/execfabric_cli 127.0.0.1:50051 status 1
 ```
 
-Workers provide `echo` and `uppercase` handlers. Query the returned task ID until it reaches a terminal state. Debian and Ubuntu builds need Protobuf and gRPC C++ development packages plus the Protobuf gRPC plugin. CI installs them before configuration.
+Workers provide `echo` and `uppercase` handlers. Query the returned task ID until it reaches a terminal state. Press Ctrl+C in a worker to stop pulling, drain tasks already accepted by its local executor, and attempt pending reports up to six times with bounded RPC deadlines. Debian and Ubuntu builds need Protobuf and gRPC C++ development packages plus the Protobuf gRPC plugin. CI installs them before configuration.

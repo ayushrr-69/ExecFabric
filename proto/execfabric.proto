@@ -7,6 +7,7 @@ service Coordinator {
   rpc GetTask(GetTaskRequest) returns (GetTaskResponse);
   rpc RegisterWorker(RegisterWorkerRequest) returns (RegisterWorkerResponse);
   rpc AcquireTask(AcquireTaskRequest) returns (AcquireTaskResponse);
+  rpc AcknowledgeAcquisition(AcknowledgeAcquisitionRequest) returns (AcknowledgeAcquisitionResponse);
   rpc ReportCompletion(ReportCompletionRequest) returns (ReportCompletionResponse);
 }
 
@@ -34,7 +35,7 @@ message GetTaskResponse {
   string worker_id = 6;
   uint64 attempt = 7;
 }
-message RegisterWorkerRequest { string worker_id = 1; uint32 capacity = 2; }
+message RegisterWorkerRequest { string worker_id = 1; uint32 capacity = 2; string process_instance_id = 3; }
 message RegisterWorkerResponse { string session_id = 1; }
 message AcquireTaskRequest { string session_id = 1; string request_id = 2; }
 message AcquireTaskResponse {
@@ -45,6 +46,8 @@ message AcquireTaskResponse {
   string payload = 5;
   uint64 attempt = 6;
 }
+message AcknowledgeAcquisitionRequest { string session_id = 1; string request_id = 2; }
+message AcknowledgeAcquisitionResponse { bool acknowledged = 1; }
 message ReportCompletionRequest {
   string session_id = 1;
   uint64 task_id = 2;

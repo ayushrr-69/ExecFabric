@@ -4,19 +4,37 @@
 
 #include <grpcpp/grpcpp.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <csignal>
+#include <condition_variable>
 #include <iostream>
+#include <map>
 #include <mutex>
+#include <random>
 #include <string>
 #include <thread>
+#include <unistd.h>
 #include <utility>
 #include <vector>
 
 namespace {
 std::atomic<bool> running{true};
-void stop(int) { running = false; }
+void stop(int) { running.store(false); }
+using Clock = std::chrono::system_clock;
+constexpr int report_attempt_limit = 6;
+
+grpc::Status report_once(execfabric::v1::Coordinator::Stub& stub,
+                         const execfabric::v1::ReportCompletionRequest& report) {
+    execfabric::v1::ReportCompletionResponse response;
+    grpc::ClientContext context;
+    context.set_deadline(Clock::now() + std::chrono::seconds(2));
+    const auto status = stub.ReportCompletion(&context, report, &response);
+    if (!status.ok()) return status;
+    if (!response.accepted()) return {grpc::StatusCode::FAILED_PRECONDITION, "completion was not accepted"};
+    return grpc::Status::OK;
+}
 }
 
 int main(int argc, char** argv) {
@@ -27,15 +45,20 @@ int main(int argc, char** argv) {
     const std::string address = argv[1];
     const std::string worker_id = argv[2];
     const std::size_t capacity = argc == 4 ? std::stoul(argv[3]) : 2;
+    if (capacity == 0 || capacity > 256) return 2;
+
+    std::mt19937_64 random(std::random_device{}());
+    const std::string instance_id = worker_id + "-" + std::to_string(getpid()) + "-" + std::to_string(random());
     auto channel = grpc::CreateChannel(address, grpc::InsecureChannelCredentials());
     auto stub = execfabric::v1::Coordinator::NewStub(channel);
     execfabric::v1::RegisterWorkerRequest registration;
     registration.set_worker_id(worker_id);
     registration.set_capacity(static_cast<std::uint32_t>(capacity));
+    registration.set_process_instance_id(instance_id);
     execfabric::v1::RegisterWorkerResponse registered;
-    grpc::ClientContext registration_context;
-    registration_context.set_deadline(std::chrono::system_clock::now() + std::chrono::seconds(3));
-    auto status = stub->RegisterWorker(&registration_context, registration, &registered);
+    grpc::ClientContext register_context;
+    register_context.set_deadline(Clock::now() + std::chrono::seconds(3));
+    auto status = stub->RegisterWorker(&register_context, registration, &registered);
     if (!status.ok()) {
         std::cerr << "Worker registration failed: " << status.error_message() << '\n';
         return 1;
@@ -49,69 +72,134 @@ int main(int argc, char** argv) {
     });
     handlers.register_handler("uppercase", [worker_id](const std::string& payload) {
         std::string result = payload;
-        for (char& character : result) {
-            if (character >= 'a' && character <= 'z') character = static_cast<char>(character - 'a' + 'A');
-        }
+        for (char& ch : result) if (ch >= 'a' && ch <= 'z') ch = static_cast<char>(ch - 'a' + 'A');
         return worker_id + ":" + result;
     });
 
-    std::mutex completion_mutex;
-    std::vector<execfabric::TaskOutcome> completions;
+    std::mutex mutex;
+    std::condition_variable changed;
+    std::map<std::uint64_t, std::uint64_t> attempts;
+    std::vector<execfabric::v1::ReportCompletionRequest> reports;
+    bool acquisition_finished = false;
+
     execfabric::LocalExecutor executor(capacity, handlers, [&](execfabric::TaskOutcome outcome) {
-        std::lock_guard lock(completion_mutex);
-        completions.push_back(std::move(outcome));
+        execfabric::v1::ReportCompletionRequest report;
+        report.set_session_id(session_id);
+        report.set_task_id(outcome.task_id);
+        report.set_succeeded(outcome.succeeded);
+        report.set_result(outcome.result);
+        report.set_error(outcome.error);
+        {
+            std::lock_guard lock(mutex);
+            report.set_attempt(attempts.at(outcome.task_id));
+            reports.push_back(std::move(report));
+        }
+        changed.notify_all();
     });
 
     std::signal(SIGINT, stop);
     std::signal(SIGTERM, stop);
-    std::uint64_t request_counter = 1;
-    while (running) {
-        // Resolve finished local work before asking for another assignment.
-        std::vector<execfabric::TaskOutcome> ready;
-        {
-            std::lock_guard lock(completion_mutex);
-            ready.swap(completions);
-        }
-        for (const auto& outcome : ready) {
-            execfabric::v1::ReportCompletionRequest report;
-            report.set_session_id(session_id);
-            report.set_task_id(outcome.task_id);
-            report.set_attempt(1);
-            report.set_succeeded(outcome.succeeded);
-            report.set_result(outcome.result);
-            report.set_error(outcome.error);
-            execfabric::v1::ReportCompletionResponse acknowledged;
-            grpc::ClientContext context;
-            context.set_deadline(std::chrono::system_clock::now() + std::chrono::seconds(3));
-            status = stub->ReportCompletion(&context, report, &acknowledged);
-            if (!status.ok()) std::cerr << "Completion report failed: " << status.error_message() << '\n';
-        }
-
-        execfabric::v1::AcquireTaskRequest request;
-        request.set_session_id(session_id);
-        request.set_request_id(worker_id + "-" + std::to_string(request_counter));
-        execfabric::v1::AcquireTaskResponse assignment;
-        grpc::ClientContext context;
-        context.set_deadline(std::chrono::system_clock::now() + std::chrono::seconds(2));
-        status = stub->AcquireTask(&context, request, &assignment);
-        if (status.error_code() == grpc::StatusCode::DEADLINE_EXCEEDED ||
-            status.error_code() == grpc::StatusCode::UNAVAILABLE) {
-            // Keep the same request ID. The coordinator replays its original grant.
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
-            continue;
-        }
-        if (!status.ok()) {
-            std::cerr << "Acquire failed: " << status.error_message() << '\n';
-            std::this_thread::sleep_for(std::chrono::milliseconds(250));
-            continue;
-        }
-        ++request_counter;
-        if (!assignment.has_task()) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
-            continue;
-        }
-        executor.submit({assignment.task_id(), assignment.priority(), assignment.handler_type(), assignment.payload()});
+    std::vector<std::thread> acquirers;
+    for (std::size_t slot = 0; slot < capacity; ++slot) {
+        acquirers.emplace_back([&, slot] {
+            std::uint64_t sequence = 1;
+            while (running.load()) {
+                const auto request_id = instance_id + "-" + std::to_string(slot) + "-" + std::to_string(sequence);
+                execfabric::v1::AcquireTaskRequest request;
+                request.set_session_id(session_id);
+                request.set_request_id(request_id);
+                execfabric::v1::AcquireTaskResponse assignment;
+                grpc::ClientContext context;
+                context.set_deadline(Clock::now() + std::chrono::seconds(2));
+                const auto acquire_status = stub->AcquireTask(&context, request, &assignment);
+                if (acquire_status.error_code() == grpc::StatusCode::DEADLINE_EXCEEDED ||
+                    acquire_status.error_code() == grpc::StatusCode::UNAVAILABLE) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                    continue; // Retry the exact request and retain its ID.
+                }
+                if (!acquire_status.ok()) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+                    continue;
+                }
+                ++sequence;
+                if (assignment.has_task()) {
+                    {
+                        std::lock_guard lock(mutex);
+                        attempts[assignment.task_id()] = assignment.attempt();
+                    }
+                    if (!executor.submit({assignment.task_id(), assignment.priority(),
+                                          assignment.handler_type(), assignment.payload()})) {
+                        std::cerr << "Executor rejected assigned task " << assignment.task_id() << '\n';
+                        continue;
+                    }
+                }
+                execfabric::v1::AcknowledgeAcquisitionRequest ack;
+                ack.set_session_id(session_id);
+                ack.set_request_id(request_id);
+                int ack_retries = 0;
+                bool acked = false;
+                while (running.load() || ack_retries < report_attempt_limit) {
+                    execfabric::v1::AcknowledgeAcquisitionResponse ack_response;
+                    grpc::ClientContext ack_context;
+                    ack_context.set_deadline(Clock::now() + std::chrono::seconds(2));
+                    const auto ack_status = stub->AcknowledgeAcquisition(&ack_context, ack, &ack_response);
+                    if (ack_status.ok() && ack_response.acknowledged()) { acked = true; break; }
+                    if (!running.load()) ++ack_retries;
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                }
+                if (!acked) return;
+                if (!assignment.has_task()) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
+        });
     }
+
+    std::thread reporter([&] {
+        for (;;) {
+            execfabric::v1::ReportCompletionRequest report;
+            {
+                std::unique_lock lock(mutex);
+                changed.wait(lock, [&] { return !reports.empty() || acquisition_finished; });
+                if (reports.empty() && acquisition_finished) return;
+                report = reports.front();
+            }
+            bool acknowledged = false;
+            int retry = 0;
+            int shutdown_attempts = 0;
+            while (running.load() || shutdown_attempts < report_attempt_limit) {
+                const auto report_status = report_once(*stub, report);
+                if (report_status.ok()) { acknowledged = true; break; }
+                if (report_status.error_code() == grpc::StatusCode::FAILED_PRECONDITION ||
+                    report_status.error_code() == grpc::StatusCode::NOT_FOUND) {
+                    std::cerr << "Completion rejected: " << report_status.error_message() << '\n';
+                    break;
+                }
+                retry = std::min(retry + 1, 20);
+                if (!running.load()) ++shutdown_attempts;
+                std::this_thread::sleep_for(std::chrono::milliseconds(100 * retry));
+            }
+            if (acknowledged) {
+                std::lock_guard lock(mutex);
+                attempts.erase(report.task_id());
+                reports.erase(reports.begin());
+                continue;
+            }
+            std::cerr << "Completion delivery exhausted bounded retry attempts for task "
+                      << report.task_id() << '\n';
+            {
+                std::lock_guard lock(mutex);
+                reports.erase(reports.begin());
+            }
+        }
+    });
+
+    while (running.load()) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    for (auto& thread : acquirers) thread.join();
     executor.shutdown();
+    {
+        std::lock_guard lock(mutex);
+        acquisition_finished = true;
+    }
+    changed.notify_all();
+    reporter.join();
     return 0;
 }
