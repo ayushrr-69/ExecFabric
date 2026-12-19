@@ -8,6 +8,8 @@ Run `docker compose up --build --detach` to build the two images and start one c
 
 Use `docker compose stop` for a graceful stop. Worker SIGTERM stops new acquisition, drains local accepted work, and attempts pending reports with a bounded per-report retry policy. The Compose grace period is 60 seconds; longer-running handlers or a large report backlog can be terminated when that deadline expires, after which eligible assignments are recovered by lease expiry. `docker compose restart coordinator` preserves the named database volume. `docker compose down` retains it; `docker compose down --volumes` deletes it.
 
+The sample does not configure automatic container restart policies. After an unexpected worker exit, the surviving worker can process eligible retries; restore the stopped worker with `docker compose start worker-a` or `docker compose start worker-b`. Restart the coordinator explicitly with `docker compose restart coordinator`; its database volume remains mounted.
+
 ## Diagnose common issues
 
 | Symptom | Checks and response |
