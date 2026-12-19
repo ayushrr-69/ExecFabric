@@ -44,3 +44,23 @@
 - CI run: https://github.com/ayushrr-69/ExecFabric/actions/runs/50462958295
 
 The original milestone review approved commit `f87df84690a224668a132b406016d4cf7a4f03ed`. Later review fixes reject const and non-const temporary registries and include `<stdexcept>` directly in local_executor.cpp.
+
+## Milestone 2 · Distributed execution
+
+### In progress
+
+- Added a Protobuf unary gRPC contract for submit, status, worker registration, task acquisition, and completion.
+- Added coordinator, worker, and CLI executables. Coordinator state and worker sessions are process-local and volatile. The coordinator is one process and does not recover work after restart.
+- Added session capacity tracking, priority/FIFO assignment, acquire request ID replay, and idempotent completion checks.
+- Workers reuse LocalExecutor. Their acquisition retries retain the same request ID after deadline or unavailable errors.
+- Added direct coordinator tests and a Python multi-process integration test that starts one coordinator and two one-slot workers, submits tasks through the CLI, and verifies completion by both workers.
+- CI installs gRPC and Protobuf build packages.
+
+### Verification
+
+- Verification for this milestone is pending. Record the actual build, CTest, demo, and ThreadSanitizer outcomes here after hosted CI runs.
+
+### Known limitations
+
+- All coordinator task/session/assignment state is lost on process restart. Worker loss can leave tasks assigned indefinitely.
+- The worker supports `echo` and `uppercase` handlers. No SQLite, lease expiry, retries, recovery, DAG, or dashboard is included.

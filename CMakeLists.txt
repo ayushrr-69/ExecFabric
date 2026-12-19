@@ -9,6 +9,26 @@ option(EXECFABRIC_ENABLE_TSAN "Build with ThreadSanitizer (supported Clang/GCC o
 option(EXECFABRIC_BUILD_TESTS "Build GoogleTest concurrency tests" ON)
 
 find_package(Threads REQUIRED)
+find_package(Protobuf REQUIRED)
+find_package(gRPC CONFIG REQUIRED)
+
+set(PROTO_FILE ${CMAKE_CURRENT_SOURCE_DIR}/proto/execfabric.proto)
+set(PROTO_GEN_DIR ${CMAKE_CURRENT_BINARY_DIR}/generated)
+file(MAKE_DIRECTORY ${PROTO_GEN_DIR})
+add_custom_command(
+    OUTPUT ${PROTO_GEN_DIR}/execfabric.pb.cc ${PROTO_GEN_DIR}/execfabric.pb.h
+           ${PROTO_GEN_DIR}/execfabric.grpc.pb.cc ${PROTO_GEN_DIR}/execfabric.grpc.pb.h
+    COMMAND protobuf::protoc
+    ARGS --proto_path=${CMAKE_CURRENT_SOURCE_DIR}/proto
+         --cpp_out=${PROTO_GEN_DIR}
+         --grpc_out=${PROTO_GEN_DIR}
+         --plugin=protoc-gen-grpc=$<TARGET_FILE:gRPC::grpc_cpp_plugin>
+         ${PROTO_FILE}
+    DEPENDS ${PROTO_FILE} protobuf::protoc gRPC::grpc_cpp_plugin
+    VERBATIM)
+add_library(execfabric_proto ${PROTO_GEN_DIR}/execfabric.pb.cc ${PROTO_GEN_DIR}/execfabric.grpc.pb.cc)
+target_include_directories(execfabric_proto PUBLIC ${PROTO_GEN_DIR})
+target_link_libraries(execfabric_proto PUBLIC protobuf::libprotobuf gRPC::grpc++)
 add_library(execfabric
     src/core/handler_registry.cpp
     src/core/task_queue.cpp
@@ -24,6 +44,16 @@ endif()
 
 add_executable(local_execution_demo src/cli/local_execution_demo.cpp)
 target_link_libraries(local_execution_demo PRIVATE execfabric)
+
+add_library(execfabric_coordinator src/coordinator/coordinator_service.cpp)
+target_include_directories(execfabric_coordinator PUBLIC include)
+target_link_libraries(execfabric_coordinator PUBLIC execfabric_proto Threads::Threads)
+add_executable(execfabric_coordinator_server src/coordinator/main.cpp)
+target_link_libraries(execfabric_coordinator_server PRIVATE execfabric_coordinator)
+add_executable(execfabric_worker src/worker/main.cpp)
+target_link_libraries(execfabric_worker PRIVATE execfabric execfabric_proto)
+add_executable(execfabric_cli src/cli/main.cpp)
+target_link_libraries(execfabric_cli PRIVATE execfabric_proto)
 
 if(EXECFABRIC_ENABLE_TSAN)
     if(MSVC)
@@ -43,11 +73,18 @@ if(EXECFABRIC_BUILD_TESTS)
             DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
         FetchContent_MakeAvailable(googletest)
     endif()
-    add_executable(execfabric_tests tests/task_queue_test.cpp tests/local_executor_test.cpp)
-    target_link_libraries(execfabric_tests PRIVATE execfabric GTest::gtest_main)
+    add_executable(execfabric_tests tests/task_queue_test.cpp tests/local_executor_test.cpp tests/coordinator_service_test.cpp)
+    target_link_libraries(execfabric_tests PRIVATE execfabric execfabric_coordinator GTest::gtest_main)
     if(NOT MSVC)
         target_compile_options(execfabric_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
     endif()
     include(GoogleTest)
     gtest_discover_tests(execfabric_tests PROPERTIES TIMEOUT 15)
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    add_test(NAME distributed_process_integration
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/distributed_integration.py
+                $<TARGET_FILE:execfabric_coordinator_server>
+                $<TARGET_FILE:execfabric_worker>
+                $<TARGET_FILE:execfabric_cli>)
+    set_tests_properties(distributed_process_integration PROPERTIES TIMEOUT 45)
 endif()

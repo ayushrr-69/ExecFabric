@@ -1,0 +1,56 @@
+syntax = "proto3";
+
+package execfabric.v1;
+
+service Coordinator {
+  rpc SubmitTask(SubmitTaskRequest) returns (SubmitTaskResponse);
+  rpc GetTask(GetTaskRequest) returns (GetTaskResponse);
+  rpc RegisterWorker(RegisterWorkerRequest) returns (RegisterWorkerResponse);
+  rpc AcquireTask(AcquireTaskRequest) returns (AcquireTaskResponse);
+  rpc ReportCompletion(ReportCompletionRequest) returns (ReportCompletionResponse);
+}
+
+enum TaskState {
+  TASK_STATE_UNSPECIFIED = 0;
+  QUEUED = 1;
+  ASSIGNED = 2;
+  SUCCEEDED = 3;
+  FAILED = 4;
+}
+
+message SubmitTaskRequest {
+  string handler_type = 1;
+  string payload = 2;
+  int32 priority = 3;
+}
+message SubmitTaskResponse { uint64 task_id = 1; }
+message GetTaskRequest { uint64 task_id = 1; }
+message GetTaskResponse {
+  bool found = 1;
+  uint64 task_id = 2;
+  TaskState state = 3;
+  string result = 4;
+  string error = 5;
+  string worker_id = 6;
+  uint64 attempt = 7;
+}
+message RegisterWorkerRequest { string worker_id = 1; uint32 capacity = 2; }
+message RegisterWorkerResponse { string session_id = 1; }
+message AcquireTaskRequest { string session_id = 1; string request_id = 2; }
+message AcquireTaskResponse {
+  bool has_task = 1;
+  uint64 task_id = 2;
+  int32 priority = 3;
+  string handler_type = 4;
+  string payload = 5;
+  uint64 attempt = 6;
+}
+message ReportCompletionRequest {
+  string session_id = 1;
+  uint64 task_id = 2;
+  uint64 attempt = 3;
+  bool succeeded = 4;
+  string result = 5;
+  string error = 6;
+}
+message ReportCompletionResponse { bool accepted = 1; bool duplicate = 2; }

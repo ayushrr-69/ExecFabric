@@ -2,7 +2,15 @@
 
 ## Process and component boundaries
 
-The CLI submits and inspects tasks over gRPC. One coordinator owns scheduling, worker sessions, expiry, metrics, and task state in one local SQLite database. Independent worker processes pull attempts, execute registered handlers in fixed-size C++20 pools, and report outcomes. Protobuf types stay at the RPC boundary. The task model and local executor remain independent of transport and storage.
+The CLI submits and inspects tasks over unary gRPC. One coordinator process owns in-memory task state, worker sessions, scheduling, and assignment capacity. Independent worker processes pull attempts, execute registered handlers in fixed-size C++20 pools, and report outcomes. Protocol Buffers define the RPC boundary. The task model and local executor remain independent of transport and storage. Coordinator state is volatile and is lost on restart. This milestone has no durable recovery or lease expiry.
+
+## Distributed execution
+
+The coordinator validates submission and assigns monotonically increasing in-memory task IDs. Under one mutex, acquisition checks session and capacity, replays a cached response for an existing request ID, or assigns the next highest priority task and increments outstanding capacity. Equal priorities retain insertion order. The mutex is released before gRPC sends its response. Completion reports must match the assigned worker session and attempt. An exact duplicate completion is acknowledged without applying another transition. Conflicting duplicate and stale reports are rejected.
+
+Each worker registers a process identity and fixed capacity, then pulls work and submits assignments to LocalExecutor. An acquisition uses a stable request ID until a definitive response arrives. If the RPC deadline expires or the connection is unavailable, the worker retries the same ID so the coordinator can replay the original grant. Completion reports use explicit deadlines and retry their original task/session/attempt identity.
+
+The worker currently reports attempt 1 because this milestone never reassigns tasks. If a worker disappears while holding an assignment, that task remains assigned until the coordinator restarts. Worker sessions and assignments are not reclaimed automatically. All coordinator task and session state disappears on restart.
 
 ## Local executor implementation
 
@@ -42,7 +50,7 @@ Start with unary RPCs and explicit deadlines. Use coordinator time for lease che
 
 The executor protects its queue and shutdown flag with a mutex and uses a condition variable to wait for work. Workers release the queue mutex before calling a handler. The local executor drains accepted work and joins its threads. Distributed control activity stays separate from handler threads so a saturated pool can continue to heartbeat.
 
-The first coordinator serializes state operations with one mutex and one SQLite connection. Keep lock scopes and transactions short, and keep sleeps, outbound network calls, and handlers outside them. Persist task identity, type, priority, enqueue sequence, payload, state, attempt limit and count, current owner and deadlines, timestamps, result or error, and the latest accepted completion receipt. Start with the default SQLite rollback journal. Use transactions for claims and lifecycle transitions and add indexes for ready ordering and lease expiry.
+The distributed execution milestone uses in-memory coordinator state protected by one mutex. SQLite persistence and transactional claims are planned for the following milestone. Keep lock scopes short and keep outbound RPCs and handlers outside them.
 
 ## Recovery and deployment limits
 

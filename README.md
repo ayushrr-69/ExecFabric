@@ -23,3 +23,17 @@ GoogleTest is fetched by CMake when it is not installed as a package. Each CTest
 - [Learning guide](docs/LEARNING_GUIDE.md)
 - [Development progress and verification results](docs/PROGRESS.md)
 - [Contributor and agent workflow](AGENTS.md)
+
+## Distributed execution demo
+
+The coordinator and workers are independent processes. Coordinator state is in memory and is lost when it exits. Start each in a separate terminal:
+
+```sh
+./build/execfabric_coordinator_server 127.0.0.1:50051
+./build/execfabric_worker 127.0.0.1:50051 worker-a 1
+./build/execfabric_worker 127.0.0.1:50051 worker-b 1
+./build/execfabric_cli 127.0.0.1:50051 submit echo 5 hello
+./build/execfabric_cli 127.0.0.1:50051 status 1
+```
+
+Workers provide `echo` and `uppercase` handlers. Query the returned task ID until it reaches a terminal state. Debian and Ubuntu builds need Protobuf and gRPC C++ development packages plus the Protobuf gRPC plugin. CI installs them before configuration.

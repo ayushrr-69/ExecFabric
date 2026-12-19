@@ -18,7 +18,11 @@ Run tests with `ctest --test-dir build-m1 --output-on-failure`. On supported Cla
 
 An RPC transfers serialized data across a process or network boundary. Learn Protobuf messages, unary gRPC, request deadlines, and how a worker maps remote attempts to local pool slots. Follow a task from CLI submission through coordinator assignment to worker execution.
 
-Explain why the worker pulls only when it has a slot, why heartbeats need to make progress during execution, and what a deadline tells a caller about whether a remote operation happened.
+Explain why the worker pulls only when it has a slot and what a deadline tells a caller about whether a remote operation happened.
+
+In the distributed implementation, each process has separate memory. The coordinator mutex protects its task map, ready ordering, worker sessions, outstanding capacity, and acquire request receipts. RPC handlers never call workers or execute user code while holding that mutex. A stable pull request ID lets the worker retry an ambiguous RPC and receive the original assignment rather than claim another task. A deadline alone cannot prove the server did not commit a request.
+
+Trace a task from CLI submission through a coordinator record, capacity checked claim, worker LocalExecutor, and completion RPC. Explain why task state disappears on coordinator exit and why duplicate completion handling does not provide failure recovery.
 
 ## Milestone 3 · Durability and failure
 
