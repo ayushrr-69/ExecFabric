@@ -32,7 +32,8 @@ def main():
     env = os.environ.copy()
     env["LEASE_DURATION_MS"] = "10000"
     print(f"environment: platform={platform.platform()} python={platform.python_version()} "
-          f"machine={platform.machine()} cpus={os.cpu_count()} build=Release base=Ubuntu 22.04; compiler/CMake versions are printed by Docker build", flush=True)
+          f"machine={platform.machine()} cpus={os.cpu_count()} build=Release base=Ubuntu 22.04 "
+          f"commit={os.environ.get('GITHUB_SHA', 'unknown')}", flush=True)
     try:
         host_cpu = subprocess.check_output(["lscpu"], text=True, stderr=subprocess.STDOUT)
         for line in host_cpu.splitlines():
@@ -41,6 +42,13 @@ def main():
     except (FileNotFoundError, subprocess.CalledProcessError):
         print("host CPU details unavailable", flush=True)
     try:
+        toolchain_image = project + "-toolchain"
+        build_toolchain = run(["docker", "build", "--progress=plain", "--target", "build",
+                               "--tag", toolchain_image, "--file", "docker/coordinator.Dockerfile", "."], env=env)
+        print(build_toolchain.stdout, end="", flush=True)
+        toolchain = run(["docker", "run", "--rm", "--entrypoint", "/bin/sh", toolchain_image,
+                         "-c", "g++ --version | head -n 1; cmake --version | head -n 1"], env=env)
+        print("benchmark toolchain:\n" + toolchain.stdout, end="", flush=True)
         initial_env = env.copy()
         initial_env["WORKER_CAPACITY"] = "1"
         build = run(compose + ["up", "--build", "--detach"], env=initial_env)
@@ -72,6 +80,7 @@ def main():
                     print(result.stdout, end="", flush=True)
     finally:
         run(compose + ["down", "--volumes", "--remove-orphans"], env=env, check=False, timeout=60)
+        run(["docker", "image", "rm", project + "-toolchain"], env=env, check=False, timeout=60)
     return 0
 
 
