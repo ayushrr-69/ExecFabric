@@ -307,7 +307,9 @@ TEST(CoordinatorServiceTest, RestartPreservesQueuedAssignedSuccessfulAndFailedTa
             v1::GetTaskRequest query; query.set_task_id(ids[index]); v1::GetTaskResponse result;
             ASSERT_TRUE(recovered.GetTask(nullptr, &query, &result).ok());
             EXPECT_EQ(result.state(), expected[index]);
-            if (index == 0) EXPECT_EQ(result.result(), "kept");
+            if (index == 0) {
+                EXPECT_EQ(result.result(), "kept");
+            }
         }
         v1::GetMetricsRequest request; v1::GetMetricsResponse metrics;
         ASSERT_TRUE(recovered.GetMetrics(nullptr, &request, &metrics).ok());
