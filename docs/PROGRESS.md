@@ -94,7 +94,7 @@ The original milestone review approved commit `f87df84690a224668a132b406016d4cf7
 
 ## Milestone 3 · Durable coordinator state and failure recovery
 
-### Implementation in progress
+### Implementation
 
 - Added SQLite as the coordinator's task source of truth. Submission, assignment, completion state, result/error, attempt limit, lease, and completion receipts are persisted. Task acquisition uses a transaction and the priority/FIFO index.
 - Coordinator startup reconciles persisted assignments before serving traffic: eligible attempts return to `QUEUED`, and exhausted attempts become `FAILED`. Old in-memory worker sessions are invalidated; workers detect this through heartbeats and register again using their stable process-instance identity.
@@ -117,4 +117,10 @@ The original milestone review approved commit `f87df84690a224668a132b406016d4cf7
 - Coordinator worker sessions and acquisition replay records are intentionally volatile and are invalidated at coordinator restart. Persisted tasks and receipts remain durable.
 - This remains a single-coordinator, single-host SQLite design. It does not provide coordinator failover, replicated storage, exactly-once execution, or exactly-once side effects.
 - Lease expiry cannot stop a handler that is still running. The handler may overlap with a later attempt, so registered handlers should be repeat-safe.
-- Milestone 3 is not complete until regular and ThreadSanitizer CI pass for the pushed commit and the multi-process failure tests are verified.
+- Milestone 3 implementation is complete and awaiting independent review. Do not start Milestone 4 before that review.
+
+### Final verification
+
+- GitHub Actions run 19 for commit `04aa90e5da101d79f22c80ab14c0d15fd254df11` passed both Ubuntu 22.04 jobs. Regular configure/build succeeded and CTest passed 20/20 in 5.28 seconds. ThreadSanitizer configure/build succeeded and CTest passed 20/20 in 34.00 seconds, with no sanitizer diagnostics reported.
+- The passing process integration used one coordinator and two initial workers, submitted and queried CLI tasks, killed the worker holding a task, registered a replacement process, verified lease-based reassignment and completion, restarted the coordinator with the same SQLite database, and verified terminal results remained available.
+- Run 19 verifies the implementation commit; the documentation update in this progress log is being pushed separately and will receive its own exact-commit CI run.
