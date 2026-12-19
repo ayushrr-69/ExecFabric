@@ -1,0 +1,15 @@
+# Build directories and local CMake configuration
+/build/
+/build-*/
+/cmake-build-*/
+/CMakeUserPresets.json
+
+# Test and Python caches
+__pycache__/
+.pytest_cache/
+
+# Local runtime data
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
