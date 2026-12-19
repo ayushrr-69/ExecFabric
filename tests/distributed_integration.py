@@ -45,7 +45,7 @@ try:
     for task_id, status in completed.items():
         assert f"result=" in status and "payload-" in status, (task_id, status)
 
-    shutdown_task = run_cli("submit", "echo", "1", "shutdown-drain")
+    shutdown_task = run_cli("submit", "slow_echo", "1", "shutdown-drain")
     shutdown_deadline = time.monotonic() + 5
     assigned_status = ""
     while time.monotonic() < shutdown_deadline:
