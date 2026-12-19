@@ -115,6 +115,18 @@ TEST(LocalExecutorTest, HandlerExceptionsBecomeOutcomesAndWorkerContinues) {
     EXPECT_EQ(outcomes[1].result, "done");
 }
 
+TEST(LocalExecutorTest, PreservesAttemptIdentityInCompletionOutcome) {
+    HandlerRegistry handlers;
+    ASSERT_TRUE(handlers.register_handler("ok", [](const std::string&) { return "done"; }));
+    std::vector<TaskOutcome> outcomes;
+    LocalExecutor executor(1, handlers, [&](TaskOutcome outcome) { outcomes.push_back(std::move(outcome)); });
+    ASSERT_TRUE(executor.submit({42, 0, "ok", "payload", 7}));
+    executor.shutdown();
+    ASSERT_EQ(outcomes.size(), 1);
+    EXPECT_EQ(outcomes.front().task_id, 42);
+    EXPECT_EQ(outcomes.front().attempt, 7);
+}
+
 TEST(LocalExecutorTest, CompletionCallbackFailureIsObservableAndWorkerContinues) {
     HandlerRegistry handlers;
     ASSERT_TRUE(handlers.register_handler("ok", [](const std::string&) { return "done"; }));

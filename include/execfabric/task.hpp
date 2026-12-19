@@ -10,6 +10,8 @@ struct Task {
     int priority{};
     std::string handler_type;
     std::string payload;
+    // Transport-neutral execution identity copied unchanged to TaskOutcome.
+    std::uint64_t attempt{};
 };
 
 struct TaskOutcome {
@@ -17,6 +19,7 @@ struct TaskOutcome {
     bool succeeded{};
     std::string result;
     std::string error;
+    std::uint64_t attempt{};
 };
 
 }  // namespace execfabric

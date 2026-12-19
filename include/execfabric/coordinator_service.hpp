@@ -19,7 +19,7 @@ public:
     ~CoordinatorService() override;
     CoordinatorService(const CoordinatorService&) = delete;
     CoordinatorService& operator=(const CoordinatorService&) = delete;
-    void ExpireLeases();
+    grpc::Status ExpireLeases();
     grpc::Status SubmitTask(grpc::ServerContext*, const v1::SubmitTaskRequest*,
                             v1::SubmitTaskResponse*) override;
     grpc::Status GetTask(grpc::ServerContext*, const v1::GetTaskRequest*,

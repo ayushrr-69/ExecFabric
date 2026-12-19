@@ -89,7 +89,9 @@ int main(int argc, char** argv) {
 
     std::mutex mutex;
     std::condition_variable changed;
-    std::map<std::uint64_t, std::pair<std::uint64_t, std::string>> attempts;
+    using AttemptKey = std::pair<std::uint64_t, std::uint64_t>;
+    struct RunningAttempt { std::string session_id; std::uint32_t slot_id{}; };
+    std::map<AttemptKey, RunningAttempt> running_attempts;
     std::vector<execfabric::v1::ReportCompletionRequest> reports;
     bool acquisition_finished = false;
     std::atomic<bool> report_delivery_failed{};
@@ -102,9 +104,13 @@ int main(int argc, char** argv) {
         report.set_error(outcome.error);
         {
             std::lock_guard lock(mutex);
-            const auto& attempt = attempts.at(outcome.task_id);
-            report.set_attempt(attempt.first);
-            report.set_session_id(attempt.second);
+            const AttemptKey key{outcome.task_id, outcome.attempt};
+            const auto attempt = running_attempts.find(key);
+            if (attempt == running_attempts.end())
+                throw std::logic_error("completion has no matching running attempt");
+            report.set_attempt(outcome.attempt);
+            report.set_session_id(attempt->second.session_id);
+            running_attempts.erase(attempt);
             reports.push_back(std::move(report));
         }
         changed.notify_all();
@@ -121,10 +127,11 @@ int main(int argc, char** argv) {
             request.set_session_id(current_session());
             {
                 std::lock_guard lock(mutex);
-                for (const auto& [task_id, attempt] : attempts) {
+                for (const auto& active_attempt : running_attempts) {
+                    const auto& key = active_attempt.first;
                     auto* active = request.add_active_attempts();
-                    active->set_task_id(task_id);
-                    active->set_attempt(attempt.first);
+                    active->set_task_id(key.first);
+                    active->set_attempt(key.second);
                 }
             }
             execfabric::v1::HeartbeatResponse response;
@@ -152,6 +159,17 @@ int main(int argc, char** argv) {
             std::uint64_t sequence = 1;
             std::string sequence_session;
             while (running.load()) {
+                bool local_slot_busy = false;
+                {
+                    std::lock_guard lock(mutex);
+                    for (const auto& attempt : running_attempts) {
+                        if (attempt.second.slot_id == slot) { local_slot_busy = true; break; }
+                    }
+                }
+                if (local_slot_busy) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                    continue;
+                }
                 const auto acquisition_session = current_session();
                 if (sequence_session != acquisition_session) {
                     sequence_session = acquisition_session;
@@ -179,11 +197,14 @@ int main(int argc, char** argv) {
                 if (assignment.has_task()) {
                     {
                         std::lock_guard lock(mutex);
-                        attempts[assignment.task_id()] = {assignment.attempt(), acquisition_session};
+                        running_attempts[{assignment.task_id(), assignment.attempt()}] = {
+                            acquisition_session, static_cast<std::uint32_t>(slot)};
                     }
                     if (!executor.submit({assignment.task_id(), assignment.priority(),
-                                          assignment.handler_type(), assignment.payload()})) {
+                                          assignment.handler_type(), assignment.payload(), assignment.attempt()})) {
                         std::cerr << "Executor rejected assigned task " << assignment.task_id() << '\n';
+                        std::lock_guard lock(mutex);
+                        running_attempts.erase({assignment.task_id(), assignment.attempt()});
                         continue;
                     }
                 }
@@ -232,7 +253,6 @@ int main(int argc, char** argv) {
                     report_status.error_code() == grpc::StatusCode::NOT_FOUND) {
                     std::cerr << "Completion rejected: " << report_status.error_message() << '\n';
                     std::lock_guard lock(mutex);
-                    attempts.erase(report.task_id());
                     reports.erase(reports.begin());
                     break;
                 }
@@ -242,7 +262,6 @@ int main(int argc, char** argv) {
             }
             if (acknowledged) {
                 std::lock_guard lock(mutex);
-                attempts.erase(report.task_id());
                 reports.erase(reports.begin());
                 continue;
             }

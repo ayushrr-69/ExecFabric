@@ -25,7 +25,7 @@ std::size_t LocalExecutor::completion_failures() const noexcept {
 }
 
 void LocalExecutor::execute(Task task) {
-    TaskOutcome outcome{task.id, false, {}, {}};
+    TaskOutcome outcome{task.id, false, {}, {}, task.attempt};
     try {
         const auto handler = handlers_.find(task.handler_type);
         if (!handler) {

@@ -48,6 +48,31 @@ try:
     for task_id, status in completed.items():
         assert f"result=" in status and "payload-" in status, (task_id, status)
 
+    # The handler finishes while reporting is unavailable. Restart must recover
+    # its uncommitted assignment and allow another attempt to commit the result.
+    report_outage_task = run_cli("submit", "slow_echo", "1", "report-outage")
+    outage_deadline = time.monotonic() + 5
+    while time.monotonic() < outage_deadline:
+        outage_status = run_cli("status", report_outage_task)
+        if "state=ASSIGNED" in outage_status:
+            break
+        time.sleep(0.05)
+    assert "state=ASSIGNED" in outage_status, outage_status
+    coordinator.terminate()
+    coordinator.wait(timeout=5)
+    time.sleep(2.0)  # slow_echo has finished; the worker cannot report its result.
+    coordinator = subprocess.Popen([coordinator_exe, address, database_path, "600"], stdout=subprocess.DEVNULL)
+    processes.append(coordinator)
+    recovery_deadline = time.monotonic() + 10
+    while time.monotonic() < recovery_deadline:
+        outage_status = run_cli("status", report_outage_task)
+        if "state=SUCCEEDED" in outage_status:
+            break
+        time.sleep(0.1)
+    assert "state=SUCCEEDED" in outage_status, outage_status
+    assert "attempt=2" in outage_status, outage_status
+    assert "worker=" in outage_status and "result=" in outage_status, outage_status
+
     shutdown_task = run_cli("submit", "slow_echo", "1", "shutdown-drain")
     shutdown_deadline = time.monotonic() + 5
     assigned_status = ""
@@ -86,7 +111,7 @@ try:
     coordinator = subprocess.Popen([coordinator_exe, address, database_path, "600"], stdout=subprocess.DEVNULL)
     processes.append(coordinator)
     time.sleep(0.5)
-    for task_id in task_ids + [shutdown_task]:
+    for task_id in task_ids + [report_outage_task, shutdown_task]:
         assert "state=SUCCEEDED" in run_cli("status", task_id), task_id
 finally:
     for process in reversed(processes):

@@ -271,11 +271,77 @@ TEST(CoordinatorServiceTest, ExpiredLeaseRequeuesAndRejectsOldAttemptBeforeSweep
     v1::AcquireTaskRequest second; second.set_session_id(second_worker.session_id()); second.set_request_id("second"); second.set_sequence(1);
     v1::AcquireTaskResponse current; ASSERT_TRUE(service.AcquireTask(nullptr, &second, &current).ok());
     ASSERT_TRUE(current.has_task()); EXPECT_EQ(current.task_id(), submitted.task_id()); EXPECT_EQ(current.attempt(), 2);
+    v1::ReportCompletionRequest current_report;
+    current_report.set_session_id(second_worker.session_id()); current_report.set_task_id(current.task_id());
+    current_report.set_attempt(current.attempt()); current_report.set_succeeded(true); current_report.set_result("current-result");
+    v1::SubmitTaskResponse next_task; ASSERT_TRUE(service.SubmitTask(nullptr, &submit, &next_task).ok());
+    v1::AcknowledgeAcquisitionRequest ack;
+    ack.set_session_id(second_worker.session_id()); ack.set_request_id("second"); ack.set_slot_id(0); ack.set_sequence(1);
+    v1::AcknowledgeAcquisitionResponse acked; ASSERT_TRUE(service.AcknowledgeAcquisition(nullptr, &ack, &acked).ok());
+    v1::AcquireTaskRequest capacity_check;
+    capacity_check.set_session_id(second_worker.session_id()); capacity_check.set_request_id("capacity-check");
+    capacity_check.set_slot_id(0); capacity_check.set_sequence(2);
+    v1::AcquireTaskResponse blocked; ASSERT_TRUE(service.AcquireTask(nullptr, &capacity_check, &blocked).ok());
+    EXPECT_FALSE(blocked.has_task());
+    ack.set_request_id("capacity-check"); ack.set_sequence(2);
+    ASSERT_TRUE(service.AcknowledgeAcquisition(nullptr, &ack, &acked).ok());
     v1::ReportCompletionResponse stale_again;
     EXPECT_EQ(service.ReportCompletion(nullptr, &old_report, &stale_again).error_code(), grpc::StatusCode::FAILED_PRECONDITION);
+    v1::AcquireTaskRequest still_blocked;
+    still_blocked.set_session_id(second_worker.session_id()); still_blocked.set_request_id("still-blocked");
+    still_blocked.set_slot_id(0); still_blocked.set_sequence(3);
+    v1::AcquireTaskResponse blocked_again; ASSERT_TRUE(service.AcquireTask(nullptr, &still_blocked, &blocked_again).ok());
+    EXPECT_FALSE(blocked_again.has_task());
+    ack.set_request_id("still-blocked"); ack.set_sequence(3);
+    ASSERT_TRUE(service.AcknowledgeAcquisition(nullptr, &ack, &acked).ok());
+    v1::ReportCompletionResponse accepted;
+    ASSERT_TRUE(service.ReportCompletion(nullptr, &current_report, &accepted).ok());
     v1::GetTaskRequest query; query.set_task_id(submitted.task_id()); v1::GetTaskResponse state;
-    ASSERT_TRUE(service.GetTask(nullptr, &query, &state).ok()); EXPECT_EQ(state.state(), v1::ASSIGNED);
-    EXPECT_NE(state.result(), "stale");
+    ASSERT_TRUE(service.GetTask(nullptr, &query, &state).ok()); EXPECT_EQ(state.state(), v1::SUCCEEDED);
+    EXPECT_EQ(state.result(), "current-result");
+    v1::AcquireTaskRequest after_completion;
+    after_completion.set_session_id(second_worker.session_id()); after_completion.set_request_id("after-completion");
+    after_completion.set_slot_id(0); after_completion.set_sequence(4);
+    v1::AcquireTaskResponse next_assignment; ASSERT_TRUE(service.AcquireTask(nullptr, &after_completion, &next_assignment).ok());
+    ASSERT_TRUE(next_assignment.has_task()); EXPECT_EQ(next_assignment.task_id(), next_task.task_id());
+    std::filesystem::remove(path);
+}
+
+TEST(CoordinatorServiceTest, RestartedAttemptCannotBeOverwrittenByPreRestartCompletion) {
+    const auto path = temporary_database();
+    std::uint64_t task_id{};
+    v1::ReportCompletionRequest stale_report;
+    {
+        CoordinatorService before_restart(path);
+        v1::SubmitTaskRequest submit; submit.set_handler_type("echo"); submit.set_attempt_limit(3);
+        v1::SubmitTaskResponse task; ASSERT_TRUE(before_restart.SubmitTask(nullptr, &submit, &task).ok());
+        task_id = task.task_id();
+        v1::RegisterWorkerRequest registration;
+        registration.set_worker_id("old-worker"); registration.set_capacity(1); registration.set_process_instance_id("old-process");
+        v1::RegisterWorkerResponse worker; ASSERT_TRUE(before_restart.RegisterWorker(nullptr, &registration, &worker).ok());
+        v1::AcquireTaskRequest acquire; acquire.set_session_id(worker.session_id()); acquire.set_request_id("pre-restart"); acquire.set_sequence(1);
+        v1::AcquireTaskResponse assignment; ASSERT_TRUE(before_restart.AcquireTask(nullptr, &acquire, &assignment).ok());
+        stale_report.set_session_id(worker.session_id()); stale_report.set_task_id(task_id);
+        stale_report.set_attempt(assignment.attempt()); stale_report.set_succeeded(true); stale_report.set_result("stale-after-restart");
+    }
+    {
+        CoordinatorService after_restart(path);
+        v1::RegisterWorkerRequest registration;
+        registration.set_worker_id("new-worker"); registration.set_capacity(1); registration.set_process_instance_id("new-process");
+        v1::RegisterWorkerResponse worker; ASSERT_TRUE(after_restart.RegisterWorker(nullptr, &registration, &worker).ok());
+        v1::AcquireTaskRequest acquire; acquire.set_session_id(worker.session_id()); acquire.set_request_id("post-restart"); acquire.set_sequence(1);
+        v1::AcquireTaskResponse assignment; ASSERT_TRUE(after_restart.AcquireTask(nullptr, &acquire, &assignment).ok());
+        ASSERT_TRUE(assignment.has_task()); EXPECT_EQ(assignment.task_id(), task_id); EXPECT_EQ(assignment.attempt(), 2);
+        v1::ReportCompletionRequest current;
+        current.set_session_id(worker.session_id()); current.set_task_id(task_id); current.set_attempt(assignment.attempt());
+        current.set_succeeded(true); current.set_result("recovered-current");
+        v1::ReportCompletionResponse accepted; ASSERT_TRUE(after_restart.ReportCompletion(nullptr, &current, &accepted).ok());
+        v1::ReportCompletionResponse rejected;
+        EXPECT_EQ(after_restart.ReportCompletion(nullptr, &stale_report, &rejected).error_code(), grpc::StatusCode::FAILED_PRECONDITION);
+        v1::GetTaskRequest query; query.set_task_id(task_id); v1::GetTaskResponse result;
+        ASSERT_TRUE(after_restart.GetTask(nullptr, &query, &result).ok());
+        EXPECT_EQ(result.state(), v1::SUCCEEDED); EXPECT_EQ(result.result(), "recovered-current");
+    }
     std::filesystem::remove(path);
 }
 
@@ -288,7 +354,7 @@ TEST(CoordinatorServiceTest, LeaseExpiryEnforcesAttemptLimit) {
     v1::SubmitTaskResponse task; ASSERT_TRUE(service.SubmitTask(nullptr, &submit, &task).ok());
     v1::AcquireTaskRequest acquire; acquire.set_session_id(worker.session_id()); acquire.set_request_id("r"); acquire.set_sequence(1);
     v1::AcquireTaskResponse assignment; ASSERT_TRUE(service.AcquireTask(nullptr, &acquire, &assignment).ok());
-    std::this_thread::sleep_for(std::chrono::milliseconds(50)); service.ExpireLeases();
+    std::this_thread::sleep_for(std::chrono::milliseconds(50)); ASSERT_TRUE(service.ExpireLeases().ok());
     v1::GetTaskRequest query; query.set_task_id(task.task_id()); v1::GetTaskResponse state;
     ASSERT_TRUE(service.GetTask(nullptr, &query, &state).ok()); EXPECT_EQ(state.state(), v1::FAILED);
 }
@@ -333,6 +399,73 @@ TEST(CoordinatorServiceTest, FailedClaimTransactionDoesNotAcknowledgeAnAssignmen
     EXPECT_FALSE(assignment.has_task());
     v1::GetTaskRequest query; query.set_task_id(task.task_id()); v1::GetTaskResponse state;
     ASSERT_TRUE(service.GetTask(nullptr, &query, &state).ok()); EXPECT_EQ(state.state(), v1::QUEUED);
+}
+
+TEST(CoordinatorServiceTest, FailedHeartbeatRollsBackAndDoesNotRefreshSessionLiveness) {
+    const auto path = temporary_database();
+    CoordinatorService service(path, std::chrono::milliseconds(100));
+    v1::RegisterWorkerRequest registration;
+    registration.set_worker_id("worker"); registration.set_capacity(1); registration.set_process_instance_id("heartbeat-process");
+    v1::RegisterWorkerResponse worker; ASSERT_TRUE(service.RegisterWorker(nullptr, &registration, &worker).ok());
+    v1::SubmitTaskRequest submit; submit.set_handler_type("echo");
+    v1::SubmitTaskResponse task; ASSERT_TRUE(service.SubmitTask(nullptr, &submit, &task).ok());
+    v1::AcquireTaskRequest acquire; acquire.set_session_id(worker.session_id()); acquire.set_request_id("heartbeat-claim"); acquire.set_sequence(1);
+    v1::AcquireTaskResponse assignment; ASSERT_TRUE(service.AcquireTask(nullptr, &acquire, &assignment).ok());
+    sqlite3* database{}; ASSERT_EQ(sqlite3_open(path.c_str(), &database), SQLITE_OK);
+    char* error{};
+    ASSERT_EQ(sqlite3_exec(database,
+        "CREATE TRIGGER reject_heartbeat BEFORE UPDATE OF lease_deadline_ms ON tasks BEGIN SELECT RAISE(FAIL,'injected heartbeat failure'); END;",
+        nullptr, nullptr, &error), SQLITE_OK) << (error ? error : "");
+    sqlite3_free(error); sqlite3_close(database);
+    v1::HeartbeatRequest heartbeat; heartbeat.set_session_id(worker.session_id());
+    auto* active = heartbeat.add_active_attempts(); active->set_task_id(task.task_id()); active->set_attempt(assignment.attempt());
+    v1::HeartbeatResponse response;
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    EXPECT_EQ(service.Heartbeat(nullptr, &heartbeat, &response).error_code(), grpc::StatusCode::INTERNAL);
+    std::this_thread::sleep_for(std::chrono::milliseconds(285));
+    EXPECT_EQ(service.Heartbeat(nullptr, &heartbeat, &response).error_code(), grpc::StatusCode::UNAUTHENTICATED);
+}
+
+TEST(CoordinatorServiceTest, HeartbeatStatementPreparationFailureRollsBackTransaction) {
+    const auto path = temporary_database();
+    CoordinatorService service(path);
+    v1::RegisterWorkerRequest registration;
+    registration.set_worker_id("worker"); registration.set_capacity(1); registration.set_process_instance_id("prepare-process");
+    v1::RegisterWorkerResponse worker; ASSERT_TRUE(service.RegisterWorker(nullptr, &registration, &worker).ok());
+    sqlite3* database{}; ASSERT_EQ(sqlite3_open(path.c_str(), &database), SQLITE_OK);
+    char* error{};
+    ASSERT_EQ(sqlite3_exec(database, "DROP TABLE tasks;", nullptr, nullptr, &error), SQLITE_OK) << (error ? error : "");
+    sqlite3_free(error); sqlite3_close(database);
+    v1::HeartbeatRequest with_attempt; with_attempt.set_session_id(worker.session_id());
+    auto* active = with_attempt.add_active_attempts(); active->set_task_id(1); active->set_attempt(1);
+    v1::HeartbeatResponse response;
+    EXPECT_EQ(service.Heartbeat(nullptr, &with_attempt, &response).error_code(), grpc::StatusCode::INTERNAL);
+    v1::HeartbeatRequest empty; empty.set_session_id(worker.session_id());
+    EXPECT_TRUE(service.Heartbeat(nullptr, &empty, &response).ok());
+    EXPECT_TRUE(response.session_valid());
+}
+
+TEST(CoordinatorServiceTest, LeaseExpirationDatabaseFailureIsReturnedAndRolledBack) {
+    const auto path = temporary_database();
+    CoordinatorService service(path, std::chrono::milliseconds(30));
+    v1::RegisterWorkerRequest registration;
+    registration.set_worker_id("worker"); registration.set_capacity(1); registration.set_process_instance_id("expiry-process");
+    v1::RegisterWorkerResponse worker; ASSERT_TRUE(service.RegisterWorker(nullptr, &registration, &worker).ok());
+    v1::SubmitTaskRequest submit; submit.set_handler_type("echo");
+    v1::SubmitTaskResponse task; ASSERT_TRUE(service.SubmitTask(nullptr, &submit, &task).ok());
+    v1::AcquireTaskRequest acquire; acquire.set_session_id(worker.session_id()); acquire.set_request_id("expiry-claim"); acquire.set_sequence(1);
+    v1::AcquireTaskResponse assignment; ASSERT_TRUE(service.AcquireTask(nullptr, &acquire, &assignment).ok());
+    sqlite3* database{}; ASSERT_EQ(sqlite3_open(path.c_str(), &database), SQLITE_OK);
+    char* error{};
+    ASSERT_EQ(sqlite3_exec(database,
+        "CREATE TRIGGER reject_expiry BEFORE UPDATE OF state ON tasks WHEN OLD.state=2 AND NEW.state=1 BEGIN SELECT RAISE(FAIL,'injected expiry failure'); END;",
+        nullptr, nullptr, &error), SQLITE_OK) << (error ? error : "");
+    sqlite3_free(error); sqlite3_close(database);
+    std::this_thread::sleep_for(std::chrono::milliseconds(45));
+    const auto status = service.ExpireLeases();
+    EXPECT_EQ(status.error_code(), grpc::StatusCode::INTERNAL);
+    v1::GetTaskRequest query; query.set_task_id(task.task_id()); v1::GetTaskResponse state;
+    ASSERT_TRUE(service.GetTask(nullptr, &query, &state).ok()); EXPECT_EQ(state.state(), v1::ASSIGNED);
 }
 
 }  // namespace execfabric

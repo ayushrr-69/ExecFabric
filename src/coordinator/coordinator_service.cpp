@@ -190,7 +190,8 @@ grpc::Status CoordinatorService::AcquireTask(grpc::ServerContext*, const v1::Acq
                                               v1::AcquireTaskResponse* response) {
     if (request->request_id().empty() || request->sequence() == 0)
         return {grpc::StatusCode::INVALID_ARGUMENT, "request ID and positive sequence are required"};
-    ExpireLeases();
+    const auto expiration_status = ExpireLeases();
+    if (!expiration_status.ok()) return expiration_status;
     std::lock_guard lock(mutex_);
     auto worker_it = workers_.find(request->session_id());
     if (worker_it == workers_.end()) return {grpc::StatusCode::UNAUTHENTICATED, "unknown worker session"};
@@ -312,7 +313,6 @@ grpc::Status CoordinatorService::Heartbeat(grpc::ServerContext*, const v1::Heart
         return {grpc::StatusCode::UNAUTHENTICATED, "worker session heartbeat expired"};
     }
     if (!execute(database_, "BEGIN IMMEDIATE")) return database_error(database_);
-    worker->second.last_heartbeat = std::chrono::steady_clock::now();
     const auto deadline = now_ms() + lease_duration_.count();
     try {
         for (const auto& active : request->active_attempts()) {
@@ -320,26 +320,36 @@ grpc::Status CoordinatorService::Heartbeat(grpc::ServerContext*, const v1::Heart
             sqlite3_bind_int64(update.get(), 1, deadline); sqlite3_bind_int64(update.get(), 2, now_ms());
             sqlite3_bind_int64(update.get(), 3, active.task_id()); bind_text(update.get(), 4, request->session_id());
             sqlite3_bind_int64(update.get(), 5, active.attempt()); sqlite3_bind_int64(update.get(), 6, now_ms());
-            if (sqlite3_step(update.get()) != SQLITE_DONE) { execute(database_, "ROLLBACK"); return database_error(database_); }
+            if (sqlite3_step(update.get()) != SQLITE_DONE) throw std::runtime_error(sqlite3_errmsg(database_));
         }
-        if (!execute(database_, "COMMIT")) { execute(database_, "ROLLBACK"); return database_error(database_); }
+        if (!execute(database_, "COMMIT")) throw std::runtime_error(sqlite3_errmsg(database_));
+        worker->second.last_heartbeat = std::chrono::steady_clock::now();
         response->set_session_valid(true);
         return grpc::Status::OK;
-    } catch (...) { return database_error(database_); }
+    } catch (const std::exception& error) {
+        execute(database_, "ROLLBACK");
+        return {grpc::StatusCode::INTERNAL, error.what()};
+    } catch (...) {
+        execute(database_, "ROLLBACK");
+        return {grpc::StatusCode::INTERNAL, "unknown heartbeat transaction failure"};
+    }
 }
 
-void CoordinatorService::ExpireLeases() {
+grpc::Status CoordinatorService::ExpireLeases() {
     std::lock_guard lock(mutex_);
-    if (!execute(database_, "BEGIN IMMEDIATE")) return;
+    if (!execute(database_, "BEGIN IMMEDIATE")) return database_error(database_);
     try {
         Statement expired(database_, "SELECT session_id,COUNT(*) FROM tasks WHERE state=2 AND lease_deadline_ms<=? GROUP BY session_id");
         sqlite3_bind_int64(expired.get(), 1, now_ms());
         std::vector<std::pair<std::string, std::uint32_t>> counts;
-        while (sqlite3_step(expired.get()) == SQLITE_ROW)
+        int step{};
+        while ((step = sqlite3_step(expired.get())) == SQLITE_ROW)
             counts.emplace_back(column_text(expired.get(), 0), static_cast<std::uint32_t>(sqlite3_column_int(expired.get(), 1)));
+        if (step != SQLITE_DONE) throw std::runtime_error(sqlite3_errmsg(database_));
         Statement update(database_, "UPDATE tasks SET state=CASE WHEN attempt<attempt_limit THEN 1 ELSE 4 END,enqueue_seq=CASE WHEN attempt<attempt_limit THEN (SELECT COALESCE(MAX(enqueue_seq),0)+1 FROM tasks) ELSE enqueue_seq END,error=CASE WHEN attempt<attempt_limit THEN error ELSE 'attempt limit exhausted after lease expiry' END,worker_id=NULL,session_id=NULL,lease_deadline_ms=NULL,updated_ms=? WHERE state=2 AND lease_deadline_ms<=?");
         sqlite3_bind_int64(update.get(), 1, now_ms()); sqlite3_bind_int64(update.get(), 2, now_ms());
-        if (sqlite3_step(update.get()) != SQLITE_DONE || !execute(database_, "COMMIT")) { execute(database_, "ROLLBACK"); return; }
+        if (sqlite3_step(update.get()) != SQLITE_DONE) throw std::runtime_error(sqlite3_errmsg(database_));
+        if (!execute(database_, "COMMIT")) throw std::runtime_error(sqlite3_errmsg(database_));
         for (const auto& [session, count] : counts) {
             const auto worker = workers_.find(session);
             if (worker != workers_.end()) worker->second.outstanding = count > worker->second.outstanding ? 0 : worker->second.outstanding - count;
@@ -354,7 +364,14 @@ void CoordinatorService::ExpireLeases() {
                 else ++process;
             }
         }
-    } catch (...) { execute(database_, "ROLLBACK"); }
+        return grpc::Status::OK;
+    } catch (const std::exception& error) {
+        execute(database_, "ROLLBACK");
+        return {grpc::StatusCode::INTERNAL, error.what()};
+    } catch (...) {
+        execute(database_, "ROLLBACK");
+        return {grpc::StatusCode::INTERNAL, "unknown lease-expiration transaction failure"};
+    }
 }
 
 }  // namespace execfabric

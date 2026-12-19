@@ -32,7 +32,9 @@ int main(int argc, char** argv) {
     std::cout << "Coordinator listening at " << address << " (SQLite: " << database << ")" << std::endl;
     std::thread expiry([&] {
         while (running.load()) {
-            service.ExpireLeases();
+            const auto status = service.ExpireLeases();
+            if (!status.ok())
+                std::cerr << "Lease expiration transaction failed: " << status.error_message() << '\n';
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
     });

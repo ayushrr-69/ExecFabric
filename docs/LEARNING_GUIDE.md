@@ -22,6 +22,8 @@ A lease grants a worker temporary authority to report one task attempt until a c
 
 Workers periodically tell the coordinator that a session is active and renew leases for specific running attempts. The coordinator measures the deadline using its own clock. A heartbeat uses a bounded RPC deadline. Missing heartbeats eventually make the session eligible for lease expiration. At coordinator restart, old sessions are invalid, so workers must register again.
 
+The worker's heartbeat list contains only handlers still executing. The completion callback removes an attempt from that running set and queues an immutable report with its task ID, session ID, attempt number, and outcome. The reporter retries independently. If reporting remains unavailable, that completed attempt no longer renews its lease; expiration can cause a later execution. This prevents a completed-but-unreported task from holding capacity and its lease forever.
+
 ### Attempts and stale completion rejection
 
 Each task has a monotonically increasing attempt number. Completion requests carry task ID, session ID, and attempt number. The coordinator accepts a result only when all three still match the active assignment and the lease remains valid. A late result from a timed-out attempt cannot replace a newer attempt's result.
