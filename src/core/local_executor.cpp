@@ -19,6 +19,10 @@ void LocalExecutor::shutdown() {
     pool_.shutdown();
 }
 
+std::size_t LocalExecutor::completion_failures() const noexcept {
+    return completion_failures_.load();
+}
+
 void LocalExecutor::execute(Task task) {
     TaskOutcome outcome{task.id, false, {}, {}};
     try {
@@ -37,7 +41,7 @@ void LocalExecutor::execute(Task task) {
         try {
             completion_(std::move(outcome));
         } catch (...) {
-            // A reporting callback must not terminate a worker.
+            completion_failures_.fetch_add(1);
         }
     }
 }

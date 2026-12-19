@@ -4,6 +4,9 @@
 #include <utility>
 
 namespace execfabric {
+namespace {
+thread_local const ThreadPool* active_pool = nullptr;
+}
 
 ThreadPool::ThreadPool(std::size_t thread_count, TaskFunction task_function)
     : task_function_(std::move(task_function)) {
@@ -35,6 +38,10 @@ bool ThreadPool::submit(Task task) {
 }
 
 void ThreadPool::shutdown() {
+    if (active_pool == this) {
+        throw std::logic_error("ThreadPool::shutdown cannot run on a worker thread");
+    }
+    std::lock_guard shutdown_lock(shutdown_mutex_);
     queue_.close();
     for (auto& worker : workers_) {
         if (worker.joinable()) {
@@ -44,6 +51,7 @@ void ThreadPool::shutdown() {
 }
 
 void ThreadPool::run() {
+    active_pool = this;
     while (auto task = queue_.wait_pop()) {
         try {
             task_function_(std::move(*task));
@@ -51,6 +59,7 @@ void ThreadPool::run() {
             // Keep an unexpected callback failure from terminating the worker.
         }
     }
+    active_pool = nullptr;
 }
 
 }  // namespace execfabric
