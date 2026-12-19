@@ -72,7 +72,7 @@ try:
         time.sleep(0.05)
     assert "state=ASSIGNED" in outage_status, outage_status
     time.sleep(0.4)  # Let the worker accept the assignment and enter slow_echo.
-    coordinator.terminate()
+    coordinator.kill()  # Abruptly remove the coordinator before the report can commit.
     coordinator.wait(timeout=5)
     time.sleep(2.0)  # slow_echo has finished; the worker cannot report its result.
     coordinator = subprocess.Popen([coordinator_exe, address, database_path, "600"], stdout=subprocess.DEVNULL)
