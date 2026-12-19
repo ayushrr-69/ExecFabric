@@ -14,7 +14,7 @@ ExecFabric schedules independent batch jobs across available worker processes. I
 | Worker processes | Independent workers register capacity, heartbeat, and pull work when they have a free slot. Workers report outcomes over gRPC. |
 | Recovery | Leases expire and retryable failures consume a finite attempt budget. Expired or superseded attempts cannot update task state. |
 | Persistence | A coordinator restart with the same disk preserves accepted submissions and terminal results and recovers eligible outstanding tasks. |
-| Observability | Expose task outcomes, retries, and lease expirations through basic metrics and actionable logs. |
+| Observability | Expose task outcomes, attempts/retries, accepted completions, lease expirations, restart recoveries, and registered workers through a metrics RPC and emit actionable structured lifecycle logs without task payloads. |
 
 ## Quality and operating constraints
 
@@ -23,9 +23,11 @@ ExecFabric schedules independent batch jobs across available worker processes. I
 - Use registered, repeat-safe handlers and small inline payloads. Retried attempts may overlap with an earlier worker and repeat handler effects.
 - The coordinator is a single point of failure. Scheduling and status depend on its availability and access to the database. Recovery after a process restart assumes intact local storage.
 - The MVP serves a trusted local environment. Authentication and transport security are required before exposing the service beyond that environment.
+- The fault demonstration must use bounded state/log polling and report the actual scenario outcome; a timeout is a test bound, not a recovery-time performance claim.
 
 ## Scope beyond the MVP
 
 Portfolio polish covers Linux CI, Docker Compose, reproducible benchmarks, and a documented demo. Choose further extensions independently: backpressure, graceful draining, idempotent submission, retry backoff with jitter, dead-letter inspection and redrive, DAG dependencies, resource-aware placement, priority aging, and scheduling baselines. OpenCV, Zstandard, and a monitoring dashboard are optional.
 
 MVP non-goals include coordinator failover, multi-tenancy, arbitrary executable payloads, preemption, cancellation, production internet exposure, and exactly-once execution.
+

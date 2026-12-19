@@ -49,9 +49,25 @@ The existing local executor remains independent from gRPC and SQLite. `TaskQueue
 | `AcknowledgeAcquisition` | Confirm receipt and bound slot replay state. |
 | `Heartbeat` | Verify session liveness and renew matching active leases. |
 | `ReportCompletion` | Validate an unexpired attempt and atomically persist its outcome and receipt. |
+| `GetMetrics` | Return task-state counts, assignment/retry totals, accepted receipts, expiry/restart recovery counters, current in-memory worker count, summed capacity slots, and outstanding assignments. |
 
 All client RPCs use explicit deadlines. A deadline indicates the caller stopped waiting; it does not prove the coordinator did not commit. Acquisition request IDs and acknowledgment handle this ambiguity. CLI submission does not automatically replay an ambiguous submit.
+
+## Fault verification and observability
+
+The coordinator emits flushed key/value events for committed submission, assignment, completion, retry, lease expiry, duplicate completion receipt, and worker registration transitions. It does not log task payloads. The worker records registration, task acceptance/completion, and bounded-reporting failures. These process logs are diagnostic evidence; SQLite is still authoritative.
+
+`GetMetrics` reads a consistent task-state snapshot while holding the coordinator service mutex. Task counts and attempt/completion totals are derived from SQLite. Lease-expiration and restart-recovery counters are transactionally persisted; registered worker count, summed capacity slots, and outstanding assignments are in-memory and reset after coordinator restart. The retry count is derived as the sum of attempts beyond each task's first attempt. Metrics are snapshots, not a streaming time series or a promise of coordinator health.
+
+The process integration injects a worker kill after local task acceptance, a coordinator kill while an accepted handler is running, lease expiry/reassignment, an exhausted missing-handler task, and a coordinator restart against the same database. It waits for flushed worker event records and polls status/metrics with bounded deadlines. Unit tests use an injected wall-clock source for lease boundaries, avoiding arbitrary sleep-based expiry assertions. CTest itself applies a bounded timeout to the process scenario.
+
+## Guarantees and limitations
+
+Within a single coordinator using the same intact local SQLite file, committed submissions and terminal results survive restart, old sessions are invalidated, eligible assignments are recovered, attempts remain finite, and stale completions are rejected. Transactional claims plus the service lock prevent multiple active assignments for one task. Accepted completion receipts and acquisition request/acknowledgment state preserve their documented idempotency/replay behavior. Worker claim count stays within its registered capacity.
+
+These guarantees do not stop a handler when its lease expires and do not make an external side effect transactional. A task may run multiple times; the system is at-least-once, not exactly-once. A coordinator restart causes an outage while the process returns and workers re-register. There is no coordinator failover, replicated storage, database-file-loss recovery, TLS/authentication, or claim of production-grade reliability. The integration test uses multiple local processes on one Ubuntu host, not multiple machines.
 
 ## Security and operations
 
 The demo binds to loopback and uses insecure gRPC credentials. Keep it on a trusted local network. Before external exposure, add TLS, authenticated worker identities, authorization, request-size and rate limits, and access controls for the SQLite file. Payloads are bounded and should not be logged. Handlers are registered functions; clients cannot submit arbitrary executable code.
+

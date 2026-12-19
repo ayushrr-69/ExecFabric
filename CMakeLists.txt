@@ -93,7 +93,7 @@ if(EXECFABRIC_BUILD_TESTS)
                 $<TARGET_FILE:execfabric_coordinator_server>
                 $<TARGET_FILE:execfabric_worker>
                 $<TARGET_FILE:execfabric_cli>)
-    set_tests_properties(distributed_process_integration PROPERTIES TIMEOUT 60)
+    set_tests_properties(distributed_process_integration PROPERTIES TIMEOUT 75)
     if(EXECFABRIC_ENABLE_TSAN)
         # Ubuntu's packaged gRPC/Protobuf shared libraries are not TSan-instrumented.
         # Keep all ExecFabric targets instrumented while excluding reports originating

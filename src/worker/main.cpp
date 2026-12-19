@@ -9,10 +9,12 @@
 #include <chrono>
 #include <csignal>
 #include <condition_variable>
+#include <cstdint>
 #include <iostream>
 #include <map>
 #include <mutex>
 #include <random>
+#include <syncstream>
 #include <string>
 #include <thread>
 #include <unistd.h>
@@ -24,6 +26,17 @@ std::atomic<bool> running{true};
 void stop(int) { running.store(false); }
 using Clock = std::chrono::system_clock;
 constexpr int report_attempt_limit = 6;
+
+void log_event(const std::string& event, const std::string& worker_id,
+               const std::string& session_id = {}, std::uint64_t task_id = 0,
+               std::uint64_t attempt = 0) {
+    std::osyncstream log(std::clog);
+    log << "event=" << event << " worker_id=" << worker_id;
+    if (!session_id.empty()) log << " session_id=" << session_id;
+    if (task_id) log << " task_id=" << task_id;
+    if (attempt) log << " attempt=" << attempt;
+    log << '\n' << std::flush;
+}
 
 grpc::Status report_once(execfabric::v1::Coordinator::Stub& stub,
                          const execfabric::v1::ReportCompletionRequest& report) {
@@ -68,6 +81,7 @@ int main(int argc, char** argv) {
         std::cerr << "Worker registration failed: " << status.error_message() << '\n';
         return 1;
     }
+    log_event("worker_registered", worker_id, registered.session_id());
     std::mutex session_mutex;
     std::string session_id = registered.session_id();
     auto current_session = [&] { std::lock_guard lock(session_mutex); return session_id; };
@@ -78,7 +92,7 @@ int main(int argc, char** argv) {
         return worker_id + ":" + payload;
     });
     handlers.register_handler("slow_echo", [worker_id](const std::string& payload) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+        std::this_thread::sleep_for(std::chrono::seconds(4));
         return worker_id + ":" + payload;
     });
     handlers.register_handler("outage_echo", [worker_id](const std::string& payload) {
@@ -115,6 +129,7 @@ int main(int argc, char** argv) {
             report.set_attempt(outcome.attempt);
             report.set_session_id(attempt->second.session_id);
             running_attempts.erase(attempt);
+            log_event("task_finished", worker_id, report.session_id(), report.task_id(), report.attempt());
             reports.push_back(std::move(report));
         }
         changed.notify_all();
@@ -150,6 +165,7 @@ int main(int argc, char** argv) {
                     if (stub->RegisterWorker(&register_context, registration, &renewed).ok()) {
                         std::lock_guard lock(session_mutex);
                         session_id = renewed.session_id();
+                        log_event("worker_reregistered", worker_id, session_id);
                         break;
                     }
                     std::this_thread::sleep_for(std::chrono::milliseconds(100 * (retry + 1)));
@@ -211,6 +227,8 @@ int main(int argc, char** argv) {
                         running_attempts.erase({assignment.task_id(), assignment.attempt()});
                         continue;
                     }
+                    log_event("task_accepted", worker_id, acquisition_session,
+                              assignment.task_id(), assignment.attempt());
                 }
                 execfabric::v1::AcknowledgeAcquisitionRequest ack;
                 ack.set_session_id(acquisition_session);
@@ -255,6 +273,7 @@ int main(int argc, char** argv) {
                 if (report_status.ok()) { acknowledged = true; break; }
                 if (report_status.error_code() == grpc::StatusCode::FAILED_PRECONDITION ||
                     report_status.error_code() == grpc::StatusCode::NOT_FOUND) {
+                    log_event("completion_rejected", worker_id, report.session_id(), report.task_id(), report.attempt());
                     std::cerr << "Completion rejected: " << report_status.error_message() << '\n';
                     std::lock_guard lock(mutex);
                     reports.erase(reports.begin());
@@ -271,6 +290,7 @@ int main(int argc, char** argv) {
             }
             std::cerr << "Completion delivery exhausted bounded retry attempts for task "
                       << report.task_id() << '\n';
+            log_event("completion_delivery_exhausted", worker_id, report.session_id(), report.task_id(), report.attempt());
             report_delivery_failed = true;
             {
                 std::lock_guard lock(mutex);
@@ -292,3 +312,4 @@ int main(int argc, char** argv) {
     heartbeat.join();
     return report_delivery_failed.load() ? 1 : 0;
 }
+

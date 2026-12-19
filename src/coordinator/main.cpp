@@ -7,6 +7,7 @@
 #include <csignal>
 #include <iostream>
 #include <string>
+#include <syncstream>
 #include <thread>
 
 namespace {
@@ -29,12 +30,13 @@ int main(int argc, char** argv) {
     }
     std::signal(SIGINT, stop);
     std::signal(SIGTERM, stop);
-    std::cout << "Coordinator listening at " << address << " (SQLite: " << database << ")" << std::endl;
+    std::osyncstream(std::clog) << "event=coordinator_started address=" << address
+                               << " database=" << database << '\n' << std::flush;
     std::thread expiry([&] {
         while (running.load()) {
             const auto status = service.ExpireLeases();
             if (!status.ok())
-                std::cerr << "Lease expiration transaction failed: " << status.error_message() << '\n';
+                std::osyncstream(std::cerr) << "event=lease_sweep_failed error=" << status.error_message() << '\n' << std::flush;
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
     });
@@ -44,3 +46,4 @@ int main(int argc, char** argv) {
     server->Wait();
     return 0;
 }
+

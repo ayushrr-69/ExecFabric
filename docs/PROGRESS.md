@@ -139,3 +139,15 @@ The original milestone review approved commit `f87df84690a224668a132b406016d4cf7
 - GitHub Actions run 26 for commit `9137ad58bdd66e13ee62a6422d44e45daecf744b` passed ThreadSanitizer CTest 25/25 in 45.47 seconds. Regular CTest passed 24/25 but the process integration left the killed-worker task queued at attempt 2 after its eight-second observation window; its 600 ms lease was too sensitive to timing under regular test load. The recovery test now uses a two-second lease and a twelve-second bounded observation window. The integration CTest timeout is increased to 60 seconds to accommodate the deliberate long-handler crash/restart scenario under TSan.
 - GitHub Actions run 27 verified commit `f798b74512fecf537544100d5fb1fb60dd60586b`. Regular configure/build succeeded and CTest passed 25/25 in 15.03 seconds. ThreadSanitizer configure/build succeeded and CTest passed 25/25 in 46.17 seconds, with no sanitizer diagnostics. The process crash, lease-expiry reassignment, and coordinator restart integration passed in both jobs (14.40 seconds regular; 45.08 seconds under TSan). The integration has a bounded 60-second CTest timeout.
 
+## Milestone 4 · MVP verification and fault tolerance
+
+### Implementation in progress
+
+- Added the requested fault-injection, failure-model, recovery-time, execution-semantics, observability, metrics, determinism, and availability explanations to the learning guide.
+- Added `GetMetrics` for task states, total attempts/retries, accepted completion receipts, durable lease-expiration and restart-recovery counters, and current in-memory registered workers. The CLI exposes `metrics`.
+- Added flushed key/value lifecycle logs without task payloads. The process test captures worker/coordinator logs and waits for task acceptance/completion events instead of relying on fixed startup and report-outage sleeps.
+- Added deterministic lease-boundary tests using an injected coordinator clock, a restart test covering queued/assigned/succeeded/failed states, metrics assertions, and a priority/FIFO plus crash/restart/attempt-exhaustion process demonstration.
+- Updated README, architecture, requirements, and added ADR 0007 for metrics semantics and fault-test design.
+- Local Windows configuration attempt (`cmake -S . -B build-m4 -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Debug`) failed during CMake's trivial C++ compiler probe: `C:/MinGW/bin/c++.exe` was identified as broken and the `mingw32-make` try-compile returned `unknown error`. The changed C++ code has not been locally built; hosted Ubuntu CI is required for full build/test verification.
+- Regular and ThreadSanitizer CI results are pending. Do not start Milestone 5 before independent review.
+

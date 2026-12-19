@@ -1,5 +1,41 @@
 # Learning guide
 
+## Milestone 4 · Verification and observable recovery
+
+### Fault injection
+
+Fault injection deliberately creates a failure at a controlled point: terminate a worker after it owns a task, stop the coordinator while a task is running, or force a database statement to fail. The test should prove that the intended failure happened, then inspect the durable task state and verify the documented response. A fault-injection test is useful only if it distinguishes the injected failure from an ordinary slow operation.
+
+### Failure scenarios and failure models
+
+A failure scenario is a concrete sequence, such as a worker process disappearing after an assignment commits. A failure model states which kinds of faults the design promises to handle. ExecFabric's MVP covers process crashes, RPC/reporting outages, lease expiry, coordinator restart with the same intact SQLite file, and injected database errors. It does not cover disk loss, a corrupt database, coordinator failover, Byzantine behavior, or external handler side effects. Listing the model prevents a passing test from being mistaken for universal reliability.
+
+### Recovery time
+
+Recovery time is measured from a known failure point to a useful recovered condition, such as a replacement attempt reaching `ASSIGNED` or the task becoming terminal. Separate detection time (often lease expiry) from re-execution time (handler runtime and report latency). Poll observable state with a fixed overall deadline; record elapsed time only when actually measured. A test timeout is a bound, not a performance claim.
+
+### Task execution semantics
+
+At-least-once execution means an eligible task can run again if its worker finishes but its result does not commit before lease expiry. Attempt identity prevents the old result from overwriting a newer attempt, but cannot undo a side effect performed by the old handler. At-most-once execution can lose work; exactly-once side effects require cooperation from the external resource, such as an idempotency key or a transaction that includes that side effect. ExecFabric does not promise exactly once.
+
+### Observability and structured logs
+
+Logs record discrete events for people investigating one task: submission, assignment, completion, retry, expiry, and registration. Structured key/value fields such as `event`, `task_id`, `attempt`, `worker_id`, and `session_id` make filtering and correlation possible. Logs should be emitted after the corresponding state change commits where possible, and should not expose task payloads or secrets. Logging is evidence about observed events, not the durable source of truth.
+
+### Metrics and health checks
+
+Metrics summarize current or cumulative system behavior: counts by task state, total accepted tasks, retries, completions, expirations, and current registered workers. A health check answers whether a component can serve a narrow operation; it does not prove that workers can complete tasks or that recovery will succeed. Metrics should identify their snapshot semantics and distinguish durable task-state counts from in-memory session counts.
+
+### Deterministic tests and flaky tests
+
+A deterministic test controls event ordering with barriers, condition variables, test hooks, or polling for a specific state. Fixed sleeps guess that another process reached a point and can fail on a loaded machine or pass without exercising the intended path. Use bounded polling for asynchronous process state, record the last observed state on timeout, and keep one overall deadline so a broken test cannot hang indefinitely. Real crash tests still involve scheduling variation, so assert invariants rather than exact millisecond timing.
+
+### Reliability and availability
+
+Reliability asks whether the system behaves correctly over time and recovers according to its guarantees. Availability asks whether it can answer requests now. A single coordinator restart can preserve task correctness while temporarily making submission and status unavailable. ExecFabric's SQLite recovery improves durability and recovery; it does not remove the coordinator as a single point of availability.
+
+The MVP verification milestone combines focused coordinator tests with separate-process fault scenarios. Read the process script and compare each injected event with task status, attempts, worker capacity, metrics, and structured logs. Treat CI results as evidence for the tested Linux build and scenarios, not as proof of production-grade reliability.
+
 ## Milestone 3 · Durable coordinator state and recovery
 
 ### Volatile memory and persistent storage
@@ -73,3 +109,4 @@ Explain which operations must commit atomically, why lease expiry can cause dupl
 Practice testing time-dependent logic with a controllable clock and reproducing failures with separate processes. Learn throughput, latency percentiles, resource utilization, and why comparisons should control execution slots and workload cost. Use Python to drive workloads and Google Benchmark for focused local measurements.
 
 Explain what a single-host Compose benchmark measures, how p99 latency can change while throughput stays flat, and which experiment could show whether the executor or coordinator is the bottleneck.
+

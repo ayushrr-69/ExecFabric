@@ -10,6 +10,7 @@ service Coordinator {
   rpc AcknowledgeAcquisition(AcknowledgeAcquisitionRequest) returns (AcknowledgeAcquisitionResponse);
   rpc ReportCompletion(ReportCompletionRequest) returns (ReportCompletionResponse);
   rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse);
+  rpc GetMetrics(GetMetricsRequest) returns (GetMetricsResponse);
 }
 
 enum TaskState {
@@ -72,3 +73,20 @@ message ReportCompletionResponse { bool accepted = 1; bool duplicate = 2; }
 message ActiveAttempt { uint64 task_id = 1; uint64 attempt = 2; }
 message HeartbeatRequest { string session_id = 1; repeated ActiveAttempt active_attempts = 2; }
 message HeartbeatResponse { bool session_valid = 1; }
+message GetMetricsRequest {}
+message GetMetricsResponse {
+  uint64 total_tasks = 1;
+  uint64 queued_tasks = 2;
+  uint64 assigned_tasks = 3;
+  uint64 succeeded_tasks = 4;
+  uint64 failed_tasks = 5;
+  uint64 assignment_attempts = 6;
+  uint64 retries = 7;
+  uint64 accepted_completions = 8;
+  uint64 lease_expirations = 9;
+  uint64 restart_recoveries = 10;
+  uint64 registered_workers = 11;
+  uint64 worker_capacity_slots = 12;
+  uint64 worker_outstanding_assignments = 13;
+}
+

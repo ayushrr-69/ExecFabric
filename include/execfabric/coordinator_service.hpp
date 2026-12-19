@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <chrono>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -15,7 +16,8 @@ namespace execfabric {
 class CoordinatorService final : public v1::Coordinator::Service {
 public:
     explicit CoordinatorService(const std::string& database_path = ":memory:",
-                                std::chrono::milliseconds lease_duration = std::chrono::seconds(10));
+                                std::chrono::milliseconds lease_duration = std::chrono::seconds(10),
+                                std::function<std::int64_t()> clock = {});
     ~CoordinatorService() override;
     CoordinatorService(const CoordinatorService&) = delete;
     CoordinatorService& operator=(const CoordinatorService&) = delete;
@@ -34,6 +36,8 @@ public:
                                   v1::ReportCompletionResponse*) override;
     grpc::Status Heartbeat(grpc::ServerContext*, const v1::HeartbeatRequest*,
                            v1::HeartbeatResponse*) override;
+    grpc::Status GetMetrics(grpc::ServerContext*, const v1::GetMetricsRequest*,
+                            v1::GetMetricsResponse*) override;
 
 private:
     struct WorkerRecord {
@@ -56,8 +60,10 @@ private:
     std::uint64_t coordinator_epoch_{};
     sqlite3* database_{};
     std::chrono::milliseconds lease_duration_;
+    std::function<std::int64_t()> clock_;
     std::unordered_map<std::string, WorkerRecord> workers_;
     std::unordered_map<std::string, std::string> process_sessions_;
 };
 
 }  // namespace execfabric
+

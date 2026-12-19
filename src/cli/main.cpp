@@ -16,7 +16,8 @@ void set_deadline(grpc::ClientContext& context) {
 int main(int argc, char** argv) {
     if (argc < 3) {
         std::cerr << "Usage: execfabric_cli <address> submit <handler> <priority> <payload> [attempt-limit]\n"
-                     "       execfabric_cli <address> status <task-id>\n";
+                     "       execfabric_cli <address> status <task-id>\n"
+                     "       execfabric_cli <address> metrics\n";
         return 2;
     }
     auto channel = grpc::CreateChannel(argv[1], grpc::InsecureChannelCredentials());
@@ -60,6 +61,32 @@ int main(int argc, char** argv) {
                   << " result=" << response.result() << " error=" << response.error() << '\n';
         return 0;
     }
+    if (command == "metrics" && argc == 3) {
+        execfabric::v1::GetMetricsRequest request;
+        execfabric::v1::GetMetricsResponse response;
+        grpc::ClientContext context;
+        set_deadline(context);
+        status = stub->GetMetrics(&context, request, &response);
+        if (!status.ok()) {
+            std::cerr << "Metrics query failed: " << status.error_message() << '\n';
+            return 1;
+        }
+        std::cout << "tasks=" << response.total_tasks()
+                  << " queued=" << response.queued_tasks()
+                  << " assigned=" << response.assigned_tasks()
+                  << " succeeded=" << response.succeeded_tasks()
+                  << " failed=" << response.failed_tasks()
+                  << " attempts=" << response.assignment_attempts()
+                  << " retries=" << response.retries()
+                  << " completions=" << response.accepted_completions()
+                  << " lease_expirations=" << response.lease_expirations()
+                  << " restart_recoveries=" << response.restart_recoveries()
+                  << " workers=" << response.registered_workers()
+                  << " capacity_slots=" << response.worker_capacity_slots()
+                  << " outstanding=" << response.worker_outstanding_assignments() << '\n';
+        return 0;
+    }
     std::cerr << "Invalid command or arguments\n";
     return 2;
 }
+
