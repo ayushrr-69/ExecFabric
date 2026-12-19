@@ -58,7 +58,13 @@ The original milestone review approved commit `f87df84690a224668a132b406016d4cf7
 
 ### Verification
 
-- Verification for this milestone is pending. Record the actual build, CTest, demo, and ThreadSanitizer outcomes here after hosted CI runs.
+- The first GitHub Actions run failed at CMake configuration because Ubuntu 22.04's gRPC development packages do not provide `gRPCConfig.cmake`. CMake reported `Could not find a package configuration file provided by "gRPC"`.
+- CMake discovery was changed to use pkg-config's `grpc++` imported target and locate `grpc_cpp_plugin` from PATH.
+- GitHub Actions run 8 for commit `358d6d3cff9875bd767231b9e24c7ecf7f9ec1f4` passed both jobs on Ubuntu 22.04. Regular build and CTest passed 14/14, 0 failures, 2.54 seconds total. ThreadSanitizer build and CTest passed 14/14, 0 failures, 3.63 seconds total, with no reported sanitizer diagnostics.
+- The multiprocess integration test passed in both jobs (2.39 seconds regular, 3.21 seconds sanitizer). It launched one coordinator and two one-slot workers, submitted eight tasks through the CLI, polled results, and verified that both workers received work.
+- Direct tests passed for unique concurrent claims, worker capacity, duplicate and conflicting completions, and acquisition request replay. Existing Milestone 1 tests also passed.
+- CI run: https://github.com/ayushrr-69/ExecFabric/actions/runs/50464319925
+- Local Windows compilation remains unavailable because MinGW is GCC 6.3.0. WSL package installation remains blocked. Hosted Ubuntu CI provides the recorded compilation and runtime verification.
 
 ### Known limitations
 
